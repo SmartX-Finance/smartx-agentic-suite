@@ -1718,7 +1718,20 @@ async function scoutGranite(wallet: string): Promise<{ position: GranitePosition
     return {
       position: {
         has_position: hasPosition,
-        detail: hasPosition ? `Active aeUSDC supply on Granite LP (${lpShares} shares)` : "No aeUSDC supply on Granite LP",
+        // The SAME figure the withdraw card states for this position. It printed the
+        // raw count, "4936276 shares", while the redeem card says "4.936276 LP
+        // shares" about the identical holding: two numbers a million apart, and a
+        // person reading the scan and then the card could not tell which was real.
+        //
+        // Granite's LP token declares no decimals of its own; `get-decimals` in
+        // state-v1 is a contract-call straight through to token-aeusdc, so the count
+        // comes from the table's aeUSDC entry and cannot drift from the card.
+        //
+        // `lp_shares` below stays RAW and must: the redeem passes it to the contract
+        // as the share count. This line is prose, that one is an argument.
+        detail: hasPosition
+          ? `Active aeUSDC supply on Granite LP (${humanAmount(lpShares, TOKENS.aeusdc!.decimals)} LP shares)`
+          : "No aeUSDC supply on Granite LP",
         supply_apy_pct: round(supplyApy, 2), borrow_apr_pct: round(borrowApr, 2),
         utilization_pct: round(utilization, 2),
         accepted_token: "aeUSDC",
@@ -2754,6 +2767,41 @@ function humanAmount(atomic: bigint, decimals: number): string {
   return `${whole}.${frac}`;
 }
 
+/**
+ * An atomic amount and its token, written the way the person who typed it would.
+ *
+ * Every `description` on an instruction is the HEADLINE of SmartX's signing card.
+ * Twelve of these strings, across ten instructions, interpolated the atomic
+ * amount straight from the contract argument, so a person staking 10 USDh read
+ * "Stake 1000000000 USDh into Hermetica sUSDh" above a line correctly saying
+ * "You asked: 10 USDh". The owner reported it on 24 September after signing
+ * exactly that.
+ *
+ * The signed bytes were right and the money gate checks the arguments, never this
+ * text, so nothing moved that should not have. That is precisely why it had to be
+ * fixed rather than lived with: a figure a hundred million times too large on the
+ * screen where somebody decides whether to sign teaches them not to read it.
+ *
+ * Unknown token, unknown decimals, so the raw figure is shown and SAID to be raw.
+ * Inventing a decimal count would turn an obviously wrong number into a plausible
+ * wrong one, which is worse.
+ */
+function said(atomic: bigint | number | string, token: string): string {
+  return saidWith(atomic, TOKENS[token.toLowerCase()], token.toUpperCase());
+}
+
+/** The coin's own spelling, which is not `toUpperCase()`: that gives "SBTC" and "USDCX". */
+function coinName(token: string): string {
+  return TOKENS[token.toLowerCase()]?.symbol ?? token.toUpperCase();
+}
+
+/** The same, where the caller already resolved the token and may have failed to. */
+function saidWith(atomic: bigint | number | string, meta: TokenMeta | undefined, symbol: string): string {
+  const n = typeof atomic === "bigint" ? atomic : BigInt(String(atomic));
+  if (!meta) return `${n} ${symbol} (smallest unit)`;
+  return `${humanAmount(n, meta.decimals)} ${meta.symbol}`;
+}
+
 type BinsResponse = { bins?: Array<{ bin_id: number; price?: string }>; active_bin_id?: number };
 
 /**
@@ -3233,7 +3281,7 @@ function buildDlmmSwapInstruction(
       requires_residual_check: true,
       _note: "Agent runtime: read consumed-in from tx receipt before chained deploy step. If consumed-in < amount, surface residual to caller (max-steps may have capped fold).",
     },
-    description: `Swap ${amount} ${inSym} to min ${minReceived} ${outSym} via Bitflow DLMM (allow mode with a dual pin, ${slippagePct}% slip)`,
+    description: `Swap ${saidWith(amount, inputMeta, inSym)} to min ${saidWith(minReceived, outputMeta, outSym)} via Bitflow DLMM (allow mode with a dual pin, ${slippagePct}% slip)`,
   };
 }
 
@@ -3400,7 +3448,7 @@ export function buildDeployInstructions(
               { type: "ft", principal: wallet, asset: USDH_TOKEN, assetName: "usdh", conditionCode: "lte", amount },
             ],
           },
-          description: `Stake ${amount} USDh into Hermetica sUSDh (earning yield)`,
+          description: `Stake ${said(amount, "usdh")} into Hermetica sUSDh (earning yield)`,
         });
       } else {
         // Need to swap to USDh first via Bitflow DLMM router
@@ -3433,7 +3481,7 @@ export function buildDeployInstructions(
             requires_substitution: true,
             _note: "SEQUENTIAL: execute after Step 1 confirms. Replace amount with actual swap output from tx receipt.",
           },
-          description: `Step 2: Stake ~${hermeticaEstimate} USDh into Hermetica sUSDh (adjust amount from Step 1 output)`,
+          description: `Step 2: Stake about ${said(hermeticaEstimate, "usdh")} into Hermetica sUSDh (adjust amount from Step 1 output)`,
         });
       }
       break;
@@ -3468,7 +3516,7 @@ export function buildDeployInstructions(
               { type: "ft", principal: wallet, asset: AEUSDC_TOKEN, assetName: "aeUSDC", conditionCode: "lte", amount },
             ],
           },
-          description: `Deposit ${amount} aeUSDC to Granite lending pool`,
+          description: `Deposit ${said(amount, "aeusdc")} to Granite lending pool`,
         });
       } else {
         // Need swap to aeUSDC first via Bitflow DLMM router
@@ -3504,7 +3552,7 @@ export function buildDeployInstructions(
             requires_substitution: true,
             _note: "SEQUENTIAL: execute after Step 1 confirms. Replace amount with actual swap output from tx receipt.",
           },
-          description: `Step 2: Deposit ~${graniteEstimate} aeUSDC to Granite lending pool (adjust amount from Step 1 output)`,
+          description: `Step 2: Deposit about ${said(graniteEstimate, "aeusdc")} to Granite lending pool (adjust amount from Step 1 output)`,
         });
       }
       break;
@@ -3556,7 +3604,7 @@ export function buildDeployInstructions(
       // withdraw leg above executes, so asking it there refuses a correct
       // migration. It runs only where it can be answered.
       if (fundsInWalletNow && !hasX && !hasY) {
-        refusal = `HODLMM deploy to ${poolId} (${pool.name}) requires ${pool.tokenX.toUpperCase()} and/or ${pool.tokenY.toUpperCase()} in wallet, neither present.`;
+        refusal = `HODLMM deploy to ${poolId} (${pool.name}) requires ${coinName(pool.tokenX)} and/or ${coinName(pool.tokenY)} in wallet, neither present.`;
         break;
       }
 
@@ -3612,7 +3660,10 @@ export function buildDeployInstructions(
       // improvised in this phase.
       const namedHeld = namedIsX ? xBalAtomic : yBalAtomic;
       if (fundsInWalletNow && BigInt(amount) > namedHeld) {
-        refusal = `Insufficient ${token.toUpperCase()} for ${pool.name}: you hold ${namedHeld} and named ${amount}.`;
+        // In the coin's units, like every other figure a person reads. "you hold
+        // 345401878 and named 1000000000" is the same defect as the signing card
+        // headlines, on a sentence whose whole job is to be understood.
+        refusal = `Insufficient ${coinName(token)} for ${pool.name}: you hold ${said(namedHeld, token)} and named ${said(amount, token)}.`;
         break;
       }
 
@@ -3626,7 +3677,8 @@ export function buildDeployInstructions(
         // this branch is unreachable with the flag off. Kept for when a two sided
         // migrate lands (Phase 8), and flagged so nobody reads it as live.
         if (fundsInWalletNow && BigInt(counterAtomic) > counterHeld) {
-          refusal = `--counter-amount ${counterAtomic} exceeds your ${(namedIsX ? pool.tokenY : pool.tokenX).toUpperCase()} balance of ${counterHeld}.`;
+          const counterToken = namedIsX ? pool.tokenY : pool.tokenX;
+          refusal = `--counter-amount ${said(counterAtomic, counterToken)} exceeds your ${coinName(counterToken)} balance of ${said(counterHeld, counterToken)}.`;
           break;
         }
         bins.push({
@@ -3644,7 +3696,10 @@ export function buildDeployInstructions(
         // without saying so.
         const perBin = Math.floor(amount / 5);
         if (perBin === 0) {
-          refusal = `${amount} is too small to spread across five bins in ${pool.name}: each bin would receive nothing. The minimum for a one sided deposit here is 5 in ${token.toUpperCase()}'s smallest unit.`;
+          // The amount stays atomic HERE, and on purpose: the sentence is about the
+          // smallest unit, where "5" is the useful figure and "0.00000005 sBTC" is
+          // not. Only the coin's spelling changes.
+          refusal = `${amount} is too small to spread across five bins in ${pool.name}: each bin would receive nothing. The minimum for a one sided deposit here is 5 in ${coinName(token)}'s smallest unit.`;
           break;
         }
         const remainder = amount - perBin * 5;
@@ -3661,7 +3716,7 @@ export function buildDeployInstructions(
         if (remainder > 0) {
           instructions.push({
             tool: "info", params: {},
-            description: `Depositing ${perBin * 5} of the ${amount} ${token.toUpperCase()} you named. Five equal bins cannot divide ${amount} exactly, so ${remainder} stays in your wallet.`,
+            description: `Depositing ${said(perBin * 5, token)} of the ${said(amount, token)} you named. Five equal bins cannot divide it exactly, so ${said(remainder, token)} stays in your wallet.`,
           });
         }
       }
@@ -3842,6 +3897,43 @@ export function withdrawLegOrRefusal(
   return refusal ? { instructions: null, refusal } : { instructions, refusal: null };
 }
 
+/**
+ * The one Zest loan leg, and the sentence that goes above it.
+ *
+ * Pulled out of `runPipeline`'s switch so its strings can be tested. Borrow and
+ * repay are two of the ten instructions and four of the twelve strings that
+ * printed the atomic amount, and they were the ones no test could reach:
+ * `runPipeline` is not exported and does network reads, so the only thing
+ * measuring them was reading the file.
+ *
+ * `amount` is atomic, as `parseAtomicAmount` returns it. `token` is the upper
+ * case symbol the command carries; `said` lower cases it to find the table entry.
+ */
+export function zestLoanLeg(
+  kind: "borrow" | "repay",
+  amount: number,
+  token: string,
+): { instruction: ExecuteInstruction; summary: string } {
+  const amountSaid = said(amount, token);
+  return kind === "borrow"
+    ? {
+      instruction: {
+        tool: "zest_borrow",
+        params: { asset: token, amount: String(amount) },
+        description: `Borrow ${amountSaid} from Zest v2 against existing collateral`,
+      },
+      summary: `Borrow ${amountSaid} from Zest`,
+    }
+    : {
+      instruction: {
+        tool: "zest_repay",
+        params: { asset: token, amount: String(amount) },
+        description: `Repay ${amountSaid} debt to Zest v2`,
+      },
+      summary: `Repay ${amountSaid} to Zest`,
+    };
+}
+
 export function buildWithdrawInstructions(protocol: Protocol, scout: ScoutResult): ExecuteInstruction[] {
   const wallet = scout.wallet;
   switch (protocol) {
@@ -3899,7 +3991,7 @@ export function buildWithdrawInstructions(protocol: Protocol, scout: ScoutResult
               { type: "ft", principal: wallet, asset: SUSDH_TOKEN, assetName: "susdh", conditionCode: "lte", amount: String(susdhSats) },
             ],
           },
-          description: `Unstake ${susdhSats} sUSDh (creates claim in staking-silo)`,
+          description: `Unstake ${said(susdhSats, "susdh")} (creates claim in staking-silo)`,
         },
         {
           tool: "info",
@@ -3980,7 +4072,11 @@ export function buildWithdrawInstructions(protocol: Protocol, scout: ScoutResult
             },
           ],
         },
-        description: `Redeem ${shares} LP shares for aeUSDC from Granite lending pool`,
+        // Granite's LP token defers to aeUSDC for its decimals: `get-decimals` in
+        // state-v1 is a contract-call straight through to token-aeusdc, read from the
+        // deployed source on 24 September. So the count is derived from the table's
+        // aeUSDC entry rather than typed here, and cannot drift from it.
+        description: `Redeem ${saidWith(shares, { ...TOKENS.aeusdc!, symbol: "LP" }, "LP")} shares for aeUSDC from Granite lending pool`,
       }];
     }
 
@@ -4592,12 +4688,9 @@ let economics: {
       const token = (opts.token ?? "usdh").toUpperCase();
       const amount = parseAtomicAmount(opts.amount);
       if (amount === null) return { status: "error", command, error: "Amount must be a positive whole number in the token's smallest unit, digits only" };
-      instructions.push({
-        tool: "zest_borrow",
-        params: { asset: token, amount: String(amount) },
-        description: `Borrow ${amount} ${token} from Zest v2 against existing collateral`,
-      });
-      description = `Borrow ${amount} ${token} from Zest`;
+      const borrowLeg = zestLoanLeg("borrow", amount, token);
+      instructions.push(borrowLeg.instruction);
+      description = borrowLeg.summary;
       break;
     }
 
@@ -4606,12 +4699,9 @@ let economics: {
       const token = (opts.token ?? "usdh").toUpperCase();
       const amount = parseAtomicAmount(opts.amount);
       if (amount === null) return { status: "error", command, error: "Amount must be a positive whole number in the token's smallest unit, digits only" };
-      instructions.push({
-        tool: "zest_repay",
-        params: { asset: token, amount: String(amount) },
-        description: `Repay ${amount} ${token} debt to Zest v2`,
-      });
-      description = `Repay ${amount} ${token} to Zest`;
+      const repayLeg = zestLoanLeg("repay", amount, token);
+      instructions.push(repayLeg.instruction);
+      description = repayLeg.summary;
       break;
     }
   }

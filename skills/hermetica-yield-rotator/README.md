@@ -33,8 +33,8 @@ Yes: eligible for +$1,000 sBTC bonus pool. Fetches live dlmm_1 APR and active bi
 ```json
 {
   "status": "error",
-  "action": "Blocked: Amount 500.00 USDh exceeds wallet balance 0.00",
-  "error": { "code": "INSUFFICIENT_BALANCE", "message": "Amount 500.00 USDh exceeds wallet balance 0.00", "next": "Reduce --amount or acquire more USDh." }
+  "action": "Blocked: Amount 500 USDh exceeds wallet balance 0 USDh",
+  "error": { "code": "INSUFFICIENT_BALANCE", "message": "Amount 500 USDh exceeds wallet balance 0 USDh", "next": "Reduce --amount or acquire more USDh." }
 }
 ```
 
@@ -217,8 +217,8 @@ Yes: eligible for +$1,000 sBTC bonus pool. Fetches live dlmm_1 APR and active bi
 ```json
 {
   "status": "error",
-  "action": "Blocked: Amount 500.00 USDh exceeds wallet balance 0.00",
-  "error": { "code": "INSUFFICIENT_BALANCE", "message": "Amount 500.00 USDh exceeds wallet balance 0.00", "next": "Reduce --amount or acquire more USDh." }
+  "action": "Blocked: Amount 500 USDh exceeds wallet balance 0 USDh",
+  "error": { "code": "INSUFFICIENT_BALANCE", "message": "Amount 500 USDh exceeds wallet balance 0 USDh", "next": "Reduce --amount or acquire more USDh." }
 }
 ```
 

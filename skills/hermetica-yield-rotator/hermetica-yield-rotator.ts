@@ -328,6 +328,26 @@ function toHuman(raw: bigint, decimals: number): number {
   return parseFloat(`${int}.${frac.toString().padStart(decimals, "0")}`);
 }
 
+/**
+ * The exact amount, for a line somebody reads before signing.
+ *
+ * `toHuman(...).toFixed(2)` was used for both signing headlines until
+ * 24 September. USDh has eight decimal places, so that threw six of them away
+ * and a stake of 3.45401878 USDh announced itself as "3.45 USDh". Not the
+ * hundred million fold error the engine had that day, but the same thing in
+ * kind: the figure on the signing screen was not the figure being signed.
+ *
+ * Trailing zeros are trimmed, so a whole amount reads as "5" and not
+ * "5.00000000".
+ */
+export function exact(raw: bigint, decimals: number): string {
+  const scale = 10n ** BigInt(decimals);
+  const whole = raw / scale;
+  const rest  = raw % scale;
+  if (rest === 0n) return whole.toString();
+  return `${whole}.${rest.toString().padStart(decimals, "0").replace(/0+$/, "")}`;
+}
+
 function accumulatedYieldPct(rate: bigint): number {
   return parseFloat(((Number(rate) / Number(EXCHANGE_RATE_SCALE) - 1) * 100).toFixed(4));
 }
@@ -357,7 +377,7 @@ function stakeCmd(amountRaw: bigint, wallet: string, step: number, exchangeRate?
   return {
     step,
     tool:        "call_contract",
-    description: `Stake ${toHuman(amountRaw, USDH_DECIMALS).toFixed(2)} USDh → receive sUSDh (Hermetica staking-v1)`,
+    description: `Stake ${exact(amountRaw, USDH_DECIMALS)} USDh → receive sUSDh (Hermetica staking-v1)`,
     params: {
       contract_address: HERMETICA,
       contract_name:    "staking-v1",
@@ -389,7 +409,7 @@ function unstakeCmd(amountRaw: bigint, wallet: string, cooldownDays: number, ste
   return {
     step,
     tool:        "call_contract",
-    description: `Unstake ${toHuman(amountRaw, USDH_DECIMALS).toFixed(2)} sUSDh, creates claim in staking-silo, ${cooldownDays}-day cooldown starts`,
+    description: `Unstake ${exact(amountRaw, USDH_DECIMALS)} sUSDh, creates claim in staking-silo, ${cooldownDays}-day cooldown starts`,
     params: {
       contract_address: HERMETICA,
       contract_name:    "staking-v1",
@@ -435,7 +455,10 @@ function swapUsdhToUsdcxCmd(amountUsdh: number, step: number): McpCommand {
   return {
     step,
     tool:        "bitflow_swap",
-    description: `Swap ${amountUsdh.toFixed(2)} USDh → USDCx (required: dlmm_1 accepts USDCx, not USDh)`,
+    // The exact figure, because `params.amount` below is this same number
+    // unrounded: a description saying 3.45 above a transaction carrying
+    // 3.45401878 is the headline defect of 24 September in miniature.
+    description: `Swap ${amountUsdh} USDh → USDCx (required: dlmm_1 accepts USDCx, not USDh)`,
     params: {
       tokenIn:  TOKEN_USDH,
       tokenOut: TOKEN_USDCX,
@@ -449,7 +472,9 @@ function addLiquidityCmd(amountUsdcx: number, activeBinId: number, step: number)
   return {
     step,
     tool:        "bitflow_hodlmm_add_liquidity",
-    description: `Add $${amountUsdcx.toFixed(2)} USDCx to HODLMM ${HODLMM_POOL} around active bin ${activeBinId}`,
+    // No dollar sign: this is a quantity of USDCx, not a dollar valuation of it.
+    // "$50.00 USDCx" read as a price on a line about an amount.
+    description: `Add ${amountUsdcx} USDCx to HODLMM ${HODLMM_POOL} around active bin ${activeBinId}`,
     params: {
       poolId:      HODLMM_POOL,
       amountUsdcx,
@@ -732,16 +757,16 @@ async function run(opts: {
         : userUsdh < MAX_AUTONOMOUS_STAKE_RAW ? userUsdh : MAX_AUTONOMOUS_STAKE_RAW;
 
       if (amountRaw <= 0n) outputError("INVALID_AMOUNT", "Amount must be > 0 USDh", "Pass --amount=<usdh> or ensure wallet has USDh balance.");
-      if (wallet && amountRaw > userUsdh) outputError("INSUFFICIENT_BALANCE", `Amount ${toHuman(amountRaw, USDH_DECIMALS).toFixed(2)} USDh exceeds wallet balance ${userUsdhHuman.toFixed(2)}`, "Reduce --amount or acquire more USDh.");
+      if (wallet && amountRaw > userUsdh) outputError("INSUFFICIENT_BALANCE", `Amount ${exact(amountRaw, USDH_DECIMALS)} USDh exceeds wallet balance ${exact(userUsdh, USDH_DECIMALS)} USDh`, "Reduce --amount or acquire more USDh.");
 
       const cmd = stakeCmd(amountRaw, wallet!, 1, rate);
       const { baseline_run_at, baseline_rate } = updateBaseline(prev, nowIso, rate);
       console.log(JSON.stringify({
         status: "success",
-        action: `STAKE, ${toHuman(amountRaw, USDH_DECIMALS).toFixed(2)} USDh queued. Execute MCP command to proceed.`,
+        action: `STAKE, ${exact(amountRaw, USDH_DECIMALS)} USDh queued. Execute MCP command to proceed.`,
         data: {
           mcp_commands:      [cmd],
-          amount_usdh:       parseFloat(toHuman(amountRaw, USDH_DECIMALS).toFixed(2)),
+          amount_usdh:       Number(exact(amountRaw, USDH_DECIMALS)),
           amount_raw:        amountRaw.toString(),
           estimated_apy_pct: apyPct,
           cooldown_days:     cooldownDays,
@@ -764,17 +789,17 @@ async function run(opts: {
         : userSusdh < MAX_AUTONOMOUS_STAKE_RAW ? userSusdh : MAX_AUTONOMOUS_STAKE_RAW;
 
       if (amountRaw <= 0n) outputError("INVALID_AMOUNT", "Amount must be > 0 sUSDh", "Pass --amount=<susdh> or ensure wallet has sUSDh balance.");
-      if (wallet && amountRaw > userSusdh) outputError("INSUFFICIENT_BALANCE", `Amount ${toHuman(amountRaw, USDH_DECIMALS).toFixed(2)} sUSDh exceeds balance ${userSusdhHuman.toFixed(2)}`, "Reduce --amount.");
+      if (wallet && amountRaw > userSusdh) outputError("INSUFFICIENT_BALANCE", `Amount ${exact(amountRaw, USDH_DECIMALS)} sUSDh exceeds balance ${exact(userSusdh, USDH_DECIMALS)} sUSDh`, "Reduce --amount.");
 
       const cmd = unstakeCmd(amountRaw, wallet!, cooldownDays, 1);
 
       const { baseline_run_at, baseline_rate } = updateBaseline(prev, nowIso, rate);
       console.log(JSON.stringify({
         status: "success",
-        action: `UNSTAKE, ${toHuman(amountRaw, USDH_DECIMALS).toFixed(2)} sUSDh unstaked. Claim created in staking-silo-v1-1. ${cooldownDays}-day cooldown begins on execution. Run --action=withdraw-claim after cooldown.`,
+        action: `UNSTAKE, ${exact(amountRaw, USDH_DECIMALS)} sUSDh unstaked. Claim created in staking-silo-v1-1. ${cooldownDays}-day cooldown begins on execution. Run --action=withdraw-claim after cooldown.`,
         data: {
           mcp_commands:  [cmd],
-          amount_susdh:  parseFloat(toHuman(amountRaw, USDH_DECIMALS).toFixed(2)),
+          amount_susdh:  Number(exact(amountRaw, USDH_DECIMALS)),
           amount_raw:    amountRaw.toString(),
           cooldown_days: cooldownDays,
           ready_after:   `~${cooldownDays} days after execution`,
@@ -1000,4 +1025,10 @@ program
     run(opts).catch((e: unknown) => { console.error(e); process.exit(1); }),
   );
 
-program.parse(process.argv);
+// Only when this file is the program. Without the guard, importing the module
+// parsed the IMPORTER's argv and printed the CLI's help, so nothing could import
+// it and this skill went without a test of any kind until 24 September. Running
+// it as a command is unchanged. The engine has had this guard for some time.
+if (import.meta.main) {
+  program.parse(process.argv);
+}

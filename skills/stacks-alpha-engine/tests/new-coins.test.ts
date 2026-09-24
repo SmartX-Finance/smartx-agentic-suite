@@ -129,7 +129,11 @@ describe("the stSTX pool, where STX is the second coin", () => {
     const { buildDeployInstructions } = await import("../stacks-alpha-engine.ts");
     const scout = { wallet: W, balances: { stx: { amount: 0, usd: 0, atomic: "0" }, ststx: { amount: 3, usd: 0, atomic: "3000000" } }, prices: {} } as never;
     const b = buildDeployInstructions("hodlmm" as never, 5_000_000, "ststx", scout, "dlmm_10", null, true);
-    expect(String(b.refusal ?? "")).toContain("you hold 3000000 and named 5000000");
+    // In stSTX, not in its smallest unit. This said "you hold 3000000 and named
+    // 5000000" until 24 September, which is 3 stSTX and 5 stSTX: the same defect
+    // as the signing card headlines, on a sentence whose only job is to be
+    // understood. The two figures are unchanged, the units are not.
+    expect(String(b.refusal ?? "")).toContain("you hold 3 stSTX and named 5 stSTX");
   });
 });
 

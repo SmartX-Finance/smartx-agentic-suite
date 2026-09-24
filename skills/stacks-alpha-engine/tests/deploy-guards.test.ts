@@ -18,7 +18,12 @@
  */
 import { sizeHodlmmOption, markOptionGates, bestMove, verdictLine, gateCellFor, swapTableNeedsPairNote, applyGateResults, buildDeployInstructions, parseAtomicAmount, inferTargetPoolId, poolGateScope, selectTargetOption, classifySlippage, explainsDestinationPool, checkGuardian, scanGuardianInput, buildWithdrawInstructions, liveGuardianReads } from "../stacks-alpha-engine.ts";
 
-// sbtc has 8 decimals, usdcx has 6. `amount` in balances is HUMAN units.
+// sbtc has 8 decimals, usdcx has 6. `amount` in balances is HUMAN units, and the
+// atomic figures passed to the builders below are what a caller really sends.
+//
+// Refusals are asserted in the COIN's units since 24 September. They used to read
+// "you hold 50000 and named 1000000", which is 0.0005 sBTC and 0.01 sBTC: the same
+// defect as the signing card headlines, on a sentence that exists to be understood.
 const WALLET = "SP2RGCKAQH0ZZD0WEVB38H128DZ1M2S5V3ST871NF";
 /** A wallet holding the USDh/USDCx pair, for the dlmm_8 cases. */
 const scoutUsdh = (usdhAtomic: number, usdcxAtomic: number) => ({
@@ -111,6 +116,11 @@ console.log("\n== F1: the wallet-balance guards must run for deploy and NOT for 
   check("A deploy with an empty wallet refuses", b.refusal !== null, `refusal=${b.refusal}`);
   check("A refuses for the RIGHT reason (neither token present)",
     !!b.refusal && b.refusal.includes("neither present"), `refusal=${b.refusal}`);
+  // The coins in their own spelling. `toUpperCase()` gave "SBTC" and "USDCX",
+  // which appeared beside correctly spelled coins elsewhere in the same panel.
+  // Without this the fix was reversible with nothing failing.
+  check("A names the coins the way the coins are spelled",
+    !!b.refusal && b.refusal.includes("requires sBTC and/or USDCx"), `refusal=${b.refusal}`);
   check("A builds no deposit", !hasAddLiq(b), JSON.stringify(b.instructions));
 }
 
@@ -126,7 +136,7 @@ console.log("\n== F1: the wallet-balance guards must run for deploy and NOT for 
   const b = buildDeployInstructions("hodlmm" as never, 1000000, "sbtc", scout(50000, 0), "dlmm_1", null, true);
   check("C deploy naming more than held refuses", b.refusal !== null, `refusal=${b.refusal}`);
   check("C refuses for the RIGHT reason (insufficient, with both figures)",
-    !!b.refusal && b.refusal.includes("you hold 50000 and named 1000000"), `refusal=${b.refusal}`);
+    !!b.refusal && b.refusal.includes("you hold 0.0005 sBTC and named 0.01 sBTC"), `refusal=${b.refusal}`);
   check("C builds no deposit", !hasAddLiq(b), JSON.stringify(b.instructions));
 }
 
@@ -149,6 +159,10 @@ console.log("\n== F8: five bins of zero, and the silent truncation ==");
   check("E an amount under 5 refuses", b.refusal !== null, `refusal=${b.refusal}`);
   check("E refuses for the RIGHT reason (too small for five bins)",
     !!b.refusal && b.refusal.includes("too small to spread across five bins"), `refusal=${b.refusal}`);
+  // Same reason as case A. The amount here stays in the smallest unit on purpose,
+  // because that is what the sentence is about; only the coin's spelling changed.
+  check("E names the coin the way the coin is spelled",
+    !!b.refusal && b.refusal.includes("sBTC's smallest unit"), `refusal=${b.refusal}`);
   check("E builds no deposit of five empty bins", !hasAddLiq(b), JSON.stringify(b.instructions));
 }
 
@@ -160,8 +174,23 @@ console.log("\n== F8: five bins of zero, and the silent truncation ==");
   // because the remainder note happens to be pushed before the one sided note;
   // swapping those two pushes would have made this case silently assert the wrong
   // instruction.
-  check("F the shortfall is stated in words",
-    notes(b).some(d => d.includes("2 stays in your wallet")), JSON.stringify(notes(b)));
+  // In the COIN's units, not the chain's. 12 sats is 0.00000012 sBTC, five bins of
+  // 2 sats each leave 2 sats over, and the sentence has to say that as 0.00000002
+  // sBTC. This used to read "so 2 stays in your wallet", which is a hundred million
+  // times the amount on a line somebody reads before signing. The owner hit the same
+  // defect on a USDh stake on 24 September ("Stake 1000000000 USDh") and reported it.
+  check("F the shortfall is stated in words, in the coin's own units",
+    notes(b).some(d => d.includes("0.00000002 sBTC stays in your wallet")), JSON.stringify(notes(b)));
+  check("F and the amounts around it are in the coin's units too, never sats",
+    notes(b).some(d => d.includes("Depositing 0.0000001 sBTC of the 0.00000012 sBTC you named")),
+    JSON.stringify(notes(b)));
+  // The literal shapes the old sentence had, so a revert is caught by absence too.
+  // An earlier version of this line tested /\b(?:12|10|2) sBTC\b/, which never
+  // matched the old sentence at all: that one said "12 SBTC" from `toUpperCase()`
+  // and wrote the remainder as a bare "so 2 stays", with no coin after it. The
+  // assertion passed because it could not fail, which is the worst kind.
+  check("F so neither old shape survives: the upper case symbol or the bare remainder",
+    notes(b).every(d => !d.includes("12 SBTC") && !/\bso 2 stays\b/.test(d)), JSON.stringify(notes(b)));
 }
 
 console.log("\n== F2: the counter side ==");
@@ -171,7 +200,7 @@ console.log("\n== F2: the counter side ==");
   const b = buildDeployInstructions("hodlmm" as never, 1000, "sbtc", scout(100000, 5000), "dlmm_1", 999999, true);
   check("G a counter amount beyond the balance refuses", b.refusal !== null, `refusal=${b.refusal}`);
   check("G refuses for the RIGHT reason (names the counter token and the balance)",
-    !!b.refusal && b.refusal.includes("exceeds your USDCX balance of 5000"), `refusal=${b.refusal}`);
+    !!b.refusal && b.refusal.includes("exceeds your USDCx balance of 0.005 USDCx"), `refusal=${b.refusal}`);
 }
 
 // H. both sides named and affordable: exactly the two numbers given.
@@ -213,14 +242,14 @@ console.log("\n== The Y-only branch, which had zero coverage ==");
   const b = buildDeployInstructions("hodlmm" as never, 200000, "usdcx", scout(9999999, 5000), "dlmm_1", null, true);
   check("J a Y-only deposit is measured against the Y balance", b.refusal !== null, `refusal=${b.refusal}`);
   check("J names the Y token and the Y balance, not the X one",
-    !!b.refusal && b.refusal.includes("you hold 5000 and named 200000"), `refusal=${b.refusal}`);
+    !!b.refusal && b.refusal.includes("you hold 0.005 USDCx and named 0.2 USDCx"), `refusal=${b.refusal}`);
 }
 
 // Y-named with a counter side: the counter token must be X, not Y again.
 {
   const b = buildDeployInstructions("hodlmm" as never, 5000, "usdcx", scout(100, 100000), "dlmm_1", 999999, true);
   check("K the counter side of a Y-named deposit is the X token",
-    !!b.refusal && b.refusal.includes("exceeds your SBTC balance of 100"), `refusal=${b.refusal}`);
+    !!b.refusal && b.refusal.includes("exceeds your sBTC balance of 0.000001 sBTC"), `refusal=${b.refusal}`);
 }
 
 console.log("\n== The X offsets, which nothing asserted ==");

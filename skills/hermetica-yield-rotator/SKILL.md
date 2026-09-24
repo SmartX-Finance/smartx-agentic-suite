@@ -188,11 +188,11 @@ bun run skills/hermetica-yield-rotator/hermetica-yield-rotator.ts run \
 ```json
 {
   "status": "error",
-  "action": "Blocked: Amount 500.00 USDh exceeds wallet balance 0.00",
+  "action": "Blocked: Amount 500 USDh exceeds wallet balance 0 USDh",
   "data": null,
   "error": {
     "code": "INSUFFICIENT_BALANCE",
-    "message": "Amount 500.00 USDh exceeds wallet balance 0.00",
+    "message": "Amount 500 USDh exceeds wallet balance 0 USDh",
     "next": "Reduce --amount or acquire more USDh."
   }
 }
