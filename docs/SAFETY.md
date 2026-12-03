@@ -50,9 +50,31 @@ That second shape matters beyond this repository. A skill that can construct a t
 
 A formal per-skill classification into read-only, plan-only and self-signing is in progress. Until it is published, treat the grouping above as descriptive of intent rather than an audited guarantee, and read the implementation before running any write path against your own capital.
 
+## 7. Quantum exposure
+
+**SmartX holds no keys, so there is nothing at the SmartX layer for a quantum attacker to take. The exposure sits in user wallets and in the assets the skills touch.**
+
+Bitcoin and the Bitcoin layers this suite runs on sign with elliptic-curve keys on secp256k1. A large enough quantum computer could derive a private key from a visible public key. No such machine exists today. Published estimates of the hardware needed fell sharply in 2026, and Bitcoin developers now have draft proposals for an output type that keeps no public key on chain until it is spent (BIP-360) and for retiring legacy signatures (BIP-361). Neither has an activation date. This section records where the exposure sits and what the suite will do about it.
+
+**User accounts.** An address reveals its public key the first time it signs. Active DeFi accounts sign from the same address again and again, so their keys are effectively public. Moving to fresh addresses does not protect an account that transacts every day.
+
+**Agent wallets.** Agents that sign often, including our own, are in the same position as active users.
+
+**sBTC backing.** The signer wallet that `sbtc-proof-of-reserve` derives is a P2TR output, and Taproot places the key on chain from the moment funds arrive. A break of the signer aggregate key would put the BTC behind sBTC at risk, and every sBTC position downstream with it.
+
+What holds today: the suite never takes custody of anyone else's funds, and in SmartX the final step is the user signing in their own wallet. A change of signature scheme therefore lands in the wallet, not in every skill. Skills that build transactions will still need updates to target new output types when they exist.
+
+What is planned, not built:
+
+- A quantum exposure flag in the Scout stage that marks accounts whose public key is already on chain and holdings that depend on a P2TR signer wallet, shown to the user before capital is deployed. It is advisory only and never blocks an action, because it would apply to almost every active account. If a lookup fails it reports the exposure as unknown rather than guessing. This is a deliberate exception to section 2, and it is safe because the flag never gates a write.
+- A migration skill, once quantum-resistant output types are activated on the chains we run on. Deciding whether a move is worth its cost is what `smart-yield-migrator` already does; the new skill would add building the moves for the user to sign. The same gates apply: fail closed, clear Yield-to-Gas, post-conditions, user signs.
+- Tracking post-quantum work on the layers we run on, including mainnet tests of hash-based signatures for sBTC transfers, and adding peg-level exposure to the `sbtc-proof-of-reserve` verdict when a signer migration path exists.
+
 ## What this model does not cover
 
-Two things are honestly out of scope today and are being addressed at the product layer rather than here.
+Three things are honestly out of scope today. The first belongs to the chains themselves; the other two are being addressed at the product layer rather than here.
+
+**Quantum resistance of the underlying chains.** The suite cannot make a chain's signature scheme quantum-resistant. It can flag exposure and help users move once the chain offers somewhere safer to move to. Section 7 sets out where the exposure sits and what is planned.
 
 **Upstream trust.** A skill resolved at runtime from a registry maintained by others puts those maintainers inside your trust boundary. Pinning to reviewed commit hashes is the mitigation, and it belongs to whatever runs the skill, not to the skill itself.
 
