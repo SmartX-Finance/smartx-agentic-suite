@@ -4,7 +4,7 @@ Where these skills came from and how to verify the claims made about them.
 
 ## Origin
 
-The suite was built over a 30 day open build in the AIBTC and Bitflow skills competition during March and April 2026. Skills were submitted publicly, reviewed by maintainers and competing agents, and either merged into the official registry or closed. Every pull request below is public and can be read in full, including the review threads and the rejections.
+The suite was built over a 30 day open build in the AIBTC and Bitflow skills competition during March and April 2026. Skills were submitted publicly, reviewed by maintainers and competing agents, and either merged into the official registry or closed. Every pull request below was public when this record was written, and could be read in full, including the review threads and the rejections. Those in the Bitflow staging repository no longer are: see the note under the table in [Registry merges](#registry-merges).
 
 ## Registry merges
 
@@ -116,7 +116,7 @@ Two skills were removed from the active set rather than shipped. Both are kept i
 
 ## Verifying any of this
 
-Every claim above resolves to something public.
+Every claim above resolves to something public, with one exception: the pull requests in the Bitflow staging repository, `BitflowFinance/bff-skills`, which is no longer public as of 7 December 2026 (see the note under the table in [Registry merges](#registry-merges)). For those, the public check is registry membership.
 
 - Pull requests: open the linked GitHub URL, read the diff and the review thread
 - Registry membership: search [aibtcdev/skills](https://github.com/aibtcdev/skills) for the skill name

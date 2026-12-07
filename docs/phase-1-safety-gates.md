@@ -1,5 +1,7 @@
 # Phase 1: truth on the screen, landed after thirteen review rounds
 
+> This is the closed record of the `stacks-alpha-engine` skill's own Phase 1, kept as history; nothing it names has to be opened to follow it.
+
 `skills/stacks-alpha-engine/stacks-alpha-engine.ts` plus its docs, and a new
 `skills/stacks-alpha-engine/tests/deploy-guards.test.ts`. Nothing is committed and
 nothing is deployed.
@@ -106,7 +108,6 @@ the same input for a different reason.
 - **Upstream at `5b71650`**: our fork deliberately uses deny where upstream uses
   allow for Hermetica stake and Granite deposit. Upstream is internally consistent
   and wrong on chain; our fork is right and its doc was inherited stale.
-- **The project's internal records**: the conformance table is kept there, under Phase 1.
 
 ## Still open, and deliberately not fixed here
 

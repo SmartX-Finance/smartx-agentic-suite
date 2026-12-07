@@ -98,7 +98,8 @@ own judgment, so a human or a wallet holder stays in the loop on anything that m
 **Who signs.** This repository stores no keys. Three skills can still sign and broadcast a
 transaction themselves, with the local wallet of whoever runs them: `hodlmm-position-exit`,
 `hodlmm-move-liquidity` and `hodlmm-inventory-balancer`. Read their code before running them
-against your own capital. A formal per skill classification into read-only, plan-only and
+against your own capital. (`hodlmm-move-liquidity` also has a `plan` command that returns the move
+unsigned; its `run` and `auto` commands are the ones that sign.) A formal per skill classification into read-only, plan-only and
 self-signing is in progress; see section 6 of [docs/SAFETY.md](docs/SAFETY.md).
 
 ## Running a skill
@@ -168,7 +169,7 @@ Two different statuses apply to these skills and they are worth keeping apart. A
 | In conversion | 2 | Needs a caller parameter or a plan-emitting change before it can be offered. `hermetica-yield-rotator` and `hodlmm-inventory-balancer` |
 | Out of scope | 1 | `bns-agent-manager`, identity rather than asset management |
 
-Of the 12 under review, the console will select from **10**. `hodlmm-position-exit` and `hodlmm-move-liquidity` run, but they still sign for themselves, so SmartX does not offer them until they emit a plan for the wallet holder to sign instead. SmartX shows the status on every answer it returns.
+Not every skill under review is offered by the console: which ones are offered changes as each is checked, and SmartX shows the status on every answer it returns. SmartX only offers a skill it can run without holding a key. `hodlmm-position-exit` runs, but it still signs for itself, so SmartX does not offer it until it emits a plan for the wallet holder to sign instead. `hodlmm-move-liquidity` is offered only through its `plan` command, added on 2026-09-17, which returns the move as an unsigned transaction for the wallet holder to sign; its `run` and `auto` commands sign with the skill's own key, and SmartX never calls them.
 
 ### Which copy SmartX actually runs, updated 2026-09-11
 
