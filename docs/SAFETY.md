@@ -14,9 +14,11 @@ The gate is a hard block, not a warning. A migration that fails Yield-to-Gas is 
 
 ## 2. Fail closed
 
-**A missing signal is treated as a bad signal.**
+**A missing signal is never read as a safe one.**
 
-When a price feed is stale, an API is unreachable, or a peg check cannot complete, skills block rather than proceed on partial information. Guardian logic in `stacks-alpha-engine` and the verdict path in `hodlmm-rebalance-arbiter` both default to the blocking outcome when an input is absent.
+When a price feed is stale, an API is unreachable, or a peg check cannot complete, the skills that depend on it hold back anything that would add risk rather than proceed on partial information. When the sBTC reserve cannot be verified, `stacks-alpha-engine` refuses every new deposit, borrow, rebalance or migration, and `hodlmm-rebalance-arbiter` answers DEGRADED with the reason instead of a verdict.
+
+A missing signal is not read as an alarm either. A reserve that cannot be verified is never reported as RED or as a percentage, never stops a withdrawal, a repayment or the engine's emergency exit, and never by itself triggers `hodlmm-emergency-exit`.
 
 This is deliberate and it costs opportunities. It also means an agent operating unattended cannot be walked into a bad position by a degraded data source, which is the failure mode that actually destroys capital.
 
@@ -24,7 +26,7 @@ This is deliberate and it costs opportunities. It also means an agent operating 
 
 **`sbtc-proof-of-reserve` is the pre-flight check for anything touching sBTC.**
 
-It derives the signer P2TR wallet from the Stacks registry, compares real on-chain BTC backing against circulating supply, and returns a 0 to 100 peg health score with a GREEN, YELLOW or RED verdict. Other skills consume that verdict rather than assuming the peg holds. `hodlmm-emergency-exit` composes it with bin drift to decide whether to withdraw entirely.
+It builds the signers' P2TR address from the signer set in the Stacks registry, as sBTC itself does, compares real on-chain BTC backing against circulating supply, and returns a 0 to 100 peg health score with a GREEN, YELLOW or RED verdict. When an answer does not check, it says it could not verify, with the reason and no score. Other skills consume that verdict rather than assuming the peg holds. `hodlmm-emergency-exit` composes it with bin drift to decide whether to withdraw entirely.
 
 ## 4. Post-conditions on write paths
 
@@ -60,7 +62,7 @@ Bitcoin and the Bitcoin layers this suite runs on sign with elliptic-curve keys 
 
 **Agent wallets.** Agents that sign often, including our own, are in the same position as active users.
 
-**sBTC backing.** The signer wallet that `sbtc-proof-of-reserve` derives is a P2TR output, and Taproot places the key on chain from the moment funds arrive. A break of the signer aggregate key would put the BTC behind sBTC at risk, and every sBTC position downstream with it.
+**sBTC backing.** The signers' address that `sbtc-proof-of-reserve` reads is a P2TR output, and Taproot places its output key on chain from the moment funds arrive. A break of that key, or of enough of the signers' own keys to meet their threshold, would put the BTC behind sBTC at risk, and every sBTC position downstream with it.
 
 What holds today: the suite never takes custody of anyone else's funds, and in SmartX the final step is the user signing in their own wallet. A change of signature scheme therefore lands in the wallet, not in every skill. Skills that build transactions will still need updates to target new output types when they exist.
 

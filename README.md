@@ -63,9 +63,9 @@ bins; a position earns trading fees only while the price is inside its range.
 |---|---|---|
 | **Scan** | `zbg-yield-scout` | Where your sBTC, STX and USDCx sit across Zest, HODLMM and Granite, and what the best safe move is |
 | **Scan** | `smart-yield-migrator` | Whether a cross protocol migration clears its own gas cost |
-| **Verify** | `sbtc-proof-of-reserve` | Whether the sBTC peg is actually backed, scored 0 to 100 with a GREEN, YELLOW or RED verdict |
+| **Verify** | `sbtc-proof-of-reserve` | Whether the sBTC peg is actually backed, scored 0 to 100 with a GREEN, YELLOW or RED verdict, or says it could not verify |
 | **Monitor** | `hodlmm-bin-guardian` | Whether an LP position has drifted out of its earning range |
-| **Decide** | `hodlmm-rebalance-arbiter` | Combines drift and peg health into one REBALANCE, BLOCKED or IN_RANGE verdict |
+| **Decide** | `hodlmm-rebalance-arbiter` | Combines drift and peg health into one REBALANCE, BLOCKED, IN_RANGE or DEGRADED verdict |
 | **Allocate** | `sbtc-capital-allocator` | Whether capital goes to HODLMM or Zest, and whether to deploy as a lump sum or DCA |
 | **Allocate** | `usdcx-yield-optimizer` | Which HODLMM or XYK venue earns most on USDCx, ranked over every pool the Bitflow API returns |
 | **Rotate** | `hermetica-yield-rotator` | Whether the Hermetica USDh versus HODLMM differential justifies moving |
@@ -73,7 +73,7 @@ bins; a position earns trading fees only while the price is inside its range.
 | **Execute** | `hodlmm-move-liquidity` | Withdraw from drifted bins and redeploy around the active bin |
 | **Correct** | `hodlmm-inventory-balancer` | Restores token ratio after one sided swap flow, gated on a 4 hour per pool cooldown |
 | **Exit** | `hodlmm-position-exit` | Pure withdrawal back to raw wallet balances, no redeploy |
-| **Exit** | `hodlmm-emergency-exit` | Full withdrawal when peg and drift signals converge |
+| **Exit** | `hodlmm-emergency-exit` | A full withdrawal plan when the sBTC reserve is verified short, or when the position has sat out of range for two hours or more |
 | **Exit** | `zest-collateral-withdraw` | Takes all of one coin out of Zest collateral, as an unsigned transaction the wallet holder signs |
 | **Identity** | `bns-agent-manager` | On-chain `.btc` name registration, transfer and management |
 
@@ -88,8 +88,8 @@ defined multiple. On small positions, gas ratio binds long before win rate does.
 implement this gate directly and refuse to emit a plan that fails it.
 
 **Fail closed.** When a data source is stale, a price is unavailable or a peg check cannot
-complete, skills hold back anything that would add risk rather than proceed on incomplete
-information: a missing signal is never read as a safe one. It is not read as an alarm either. A
+complete, the skills that depend on it hold back anything that would add risk rather than proceed
+on incomplete information: a missing signal is never read as a safe one. It is not read as an alarm either. A
 reserve that cannot be verified never stops a withdrawal or a repayment, and never by itself
 triggers an exit.
 

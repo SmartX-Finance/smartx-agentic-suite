@@ -108,7 +108,7 @@ Nine skills were submitted and not merged. They are shipped here because the cod
 
 `smart-yield-migrator`, `sbtc-proof-of-reserve`, `hodlmm-emergency-exit`, `usdcx-yield-optimizer`, `hodlmm-rebalance-arbiter`, `zbg-yield-scout`, `sbtc-capital-allocator`, `bns-agent-manager`, `hodlmm-position-exit`.
 
-Two of these carry more weight than their status suggests. `sbtc-proof-of-reserve` is consumed as a dependency by three other skills including two that were merged, so it is load-bearing regardless of its own outcome. `hodlmm-position-exit` holds the strongest on-chain proof in the entire suite.
+Two of these carry more weight than their status suggests. `sbtc-proof-of-reserve` is load-bearing regardless of its own outcome: `hodlmm-emergency-exit` runs it, and `stacks-alpha-engine` (merged) and `hodlmm-rebalance-arbiter` carry its reserve check word for word. `hodlmm-position-exit` holds the strongest on-chain proof in the entire suite.
 
 ## Archived
 

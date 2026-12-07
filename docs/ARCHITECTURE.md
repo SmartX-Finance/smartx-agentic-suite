@@ -4,7 +4,7 @@
 
 These skills are not fifteen separate tools. They are stages in one pipeline, and the interesting behaviour comes from what they feed each other.
 
-The clearest example is `hodlmm-rebalance-arbiter`. On its own it does nothing: it reads no chain state and moves no capital. It consumes two independent signals, bin drift from `hodlmm-bin-guardian` and peg health from `sbtc-proof-of-reserve`, and collapses them into a single verdict of REBALANCE, BLOCKED or IN_RANGE. That verdict is what a write-capable skill acts on.
+The clearest example is `hodlmm-rebalance-arbiter`. On its own it does nothing: it reads no chain state and moves no capital. It consumes two independent signals, bin drift from `hodlmm-bin-guardian` and peg health from `sbtc-proof-of-reserve`, and collapses them into a single verdict of REBALANCE, BLOCKED or IN_RANGE, or DEGRADED when a signal could not be read. That verdict is what a write-capable skill acts on.
 
 The same pattern repeats. `hodlmm-emergency-exit` composes peg safety with bin-range analysis to decide whether to pull everything out. `stacks-alpha-engine` runs proof-of-reserve verification as one stage of a multi gate pipeline before it will execute anything.
 
