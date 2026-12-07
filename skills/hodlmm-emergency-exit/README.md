@@ -172,7 +172,7 @@ Frontmatter manually verified against registry spec:
 - **Write-capable**: generates `bitflow_hodlmm_remove_liquidity` MCP commands. Can only withdraw, never deposit or swap.
 - **--confirm required**, without this flag, dry-run only (evaluates but outputs no executable commands).
 - **30-minute cooldown** between exits prevents rapid-fire withdrawals from transient conditions.
-- **50 STX gas cap**: refuses to execute if gas exceeds this limit.
+- **Fee read, never guessed**: reports the network fee rate it read, or that it could not be read. No total is estimated and no cap is applied: the wallet shows the fee before signing.
 - **Error = EXIT**: if reserve oracle or HODLMM API fails, defaults to EXIT. Never returns a false HOLD.
 - State persisted in `~/.hodlmm-emergency-exit-state.json`: tracks exit history and out-of-range duration.
 
@@ -358,7 +358,7 @@ Frontmatter manually verified against registry spec:
 - **Write-capable**: generates `bitflow_hodlmm_remove_liquidity` MCP commands. Can only withdraw, never deposit or swap.
 - **--confirm required**, without this flag, dry-run only (evaluates but outputs no executable commands).
 - **30-minute cooldown** between exits prevents rapid-fire withdrawals from transient conditions.
-- **50 STX gas cap**: refuses to execute if gas exceeds this limit.
+- **Fee read, never guessed**: reports the network fee rate it read, or that it could not be read. No total is estimated and no cap is applied: the wallet shows the fee before signing.
 - **Error = EXIT**: if reserve oracle or HODLMM API fails, defaults to EXIT. Never returns a false HOLD.
 - State persisted in `~/.hodlmm-emergency-exit-state.json`: tracks exit history and out-of-range duration.
 

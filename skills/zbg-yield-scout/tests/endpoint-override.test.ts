@@ -29,7 +29,7 @@ function stubChain() {
 }
 
 async function runScout(env: Record<string, string>): Promise<void> {
-  // Tenero and Bitflow are still the real hosts; only where the Stacks reads land is under test.
+  // Bitflow and CoinGecko are still the real hosts; only where the Stacks reads land is under test.
   const p = Bun.spawn(["bun", "run", scout, "run", "--wallet", WALLET], { env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
   await Promise.race([p.exited, new Promise((r) => setTimeout(r, 60_000))]);
   try { p.kill(); } catch { /* already gone */ }

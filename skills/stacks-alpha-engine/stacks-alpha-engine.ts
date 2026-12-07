@@ -67,7 +67,6 @@ const FETCH_TIMEOUT_MS    = 30_000;
  * reason, and this is the same name so an operator learns one thing, not two.
  */
 const HIRO_API            = process.env.HIRO_API || "https://api.mainnet.hiro.so";
-const TENERO_API          = "https://api.tenero.io";
 const BITFLOW_API         = "https://bff.bitflowapis.finance";
 const MEMPOOL_API         = "https://mempool.space/api";
 
@@ -80,9 +79,9 @@ const MAX_GAS_STX         = 50;
 // rate itself comes from Hiro's TRANSFER fee estimate, not a contract call one,
 // which is why the row says so.
 //
-// THIS NUMBER DISAGREES WITH THE KB AND NOTHING RECORDS WHY. The private KB's fee
-// guidance and its pre-push checklist both say "rate times a byte budget" with
-// about 500 bytes for a typical swap, and `smartx-app/src/plan/fee.ts` uses 500.
+// THIS NUMBER DISAGREES WITH THE FEE RULE SMARTX USES AND NOTHING RECORDS WHY.
+// That rule is "rate times a byte budget" with about 500 bytes for a typical swap,
+// and SmartX's own fee code uses 500.
 // 3600 is 7.2 times that. A multi-bin add-liquidity IS larger than a swap, so a
 // bigger budget is arguable, but nobody wrote down the argument or measured a real
 // transaction, and this unexplained 7.2x is precisely what produced a user-facing
@@ -97,7 +96,7 @@ const GAS_ASSUMED_TX_BYTES = 3600;
 //
 // A constant here named SMARTX_MIN_FEE_STX = 0.25 was multiplied against
 // GAS_ASSUMED_TX_BYTES and rendered as "expect about N STX". The real fee is set
-// in `smartx-app/src/plan/fee.ts` as `max(rate * 500 bytes, 250_000 microSTX)`.
+// by SmartX's own fee code as `max(rate * 500 bytes, 250_000 microSTX)`.
 // The byte budget there is 500, not 3600, so the row overstated the fee by up to
 // 7.2 times: at a rate of 418 it said 1.50 STX where the user pays 0.25 STX.
 //
@@ -120,7 +119,6 @@ const GAS_ASSUMED_TX_BYTES = 3600;
 // what this file measured and says plainly that the fee is set elsewhere.
 const COOLDOWN_HOURS      = 4;
 const PRICE_SCALE         = 1e8;
-const BIN_PRICE_SCALE     = 1e6;  // HODLMM bin price precision
 const STATE_FILE          = join(homedir(), ".stacks-alpha-engine-state.json");
 
 // PoR thresholds
@@ -169,6 +167,7 @@ const MAX_U128            = (1n << 128n) - 1n;
 // Hermetica
 const HERMETICA           = "SPN5AKG35QZSK2M8GAMR4AFX45659RJHDW353HSG";
 const HERMETICA_STAKING   = `${HERMETICA}.staking-v1-1`;
+const HERMETICA_STATE     = `${HERMETICA}.staking-state-v1`;
 const HERMETICA_SILO      = `${HERMETICA}.staking-silo-v1-1`;
 
 // Granite
@@ -201,7 +200,7 @@ const DLMM_SWAP_ROUTER_NAME = "dlmm-swap-router-v-1-1";
 
 // HODLMM
 const DLMM_CORE           = "SP1PFR4V08H1RAZXREBGFFQ59WB739XM8VVGTFSEA.dlmm-core-v-1-1";
-const HODLMM_POOLS: PoolDef[] = [
+export const HODLMM_POOLS: PoolDef[] = [
   { id: 1, contract: "SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-pool-sbtc-usdcx-v-1-bps-10", name: "sBTC-USDCx-10bps", tokenX: "sbtc", tokenY: "usdcx" },
   { id: 2, contract: "SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-pool-sbtc-usdcx-v-1-bps-1",  name: "sBTC-USDCx-1bps",  tokenX: "sbtc", tokenY: "usdcx" },
   { id: 3, contract: "SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-pool-stx-usdcx-v-1-bps-10",  name: "STX-USDCx-10bps",  tokenX: "stx",  tokenY: "usdcx" },
@@ -213,7 +212,7 @@ const HODLMM_POOLS: PoolDef[] = [
   // Pools 14 to 17 are second and third pools for pairs already listed, with the same coins,
   // coin order and bin step as their twins and an identical contract interface (read from
   // chain 2026-09-16). The version stays in the name, so two pools are never one name.
-  // Pools 9 to 13 hold ZEST, stSTX and LEO, added one at a time (smartx-app docs/PLAN-new-pools.md). In all
+  // Pools 9 to 13 hold ZEST, stSTX and LEO, added one at a time. In all
   // five STX is the Y coin, the other way round from every STX pool above; the build is side generic.
   // dlmm_12 (ZEST-STX v3) is never added: its active bin is pinned at the lowest bin, empty, at 3.8 times the
   // market price, with no volume for 30 days (read from chain 2026-09-17).
@@ -262,7 +261,13 @@ const TOKENS_BY_CONTRACT: Record<string, TokenMeta> = Object.fromEntries(
 // == Types ====================================================================
 interface PoolDef { id: number; contract: string; name: string; tokenX: string; tokenY: string }
 interface TokenBalance {
-  amount: number; usd: number;
+  amount: number;
+  /** Null when this run could not value a coin it holds: no price came back. None of anything is worth $0. */
+  usd: number | null;
+  /** STX only: how much of `amount` is locked in stacking. It is already at work and cannot move until it unlocks. */
+  locked?: number;
+  /** STX only: `locked` in microSTX, exactly as Hiro returned it. Every deploy check reads this through `movableBalances`. */
+  locked_atomic?: string;
   /**
    * The balance in the token's smallest unit, exactly as Hiro returned it. Every balance
    * check reads this, never `amount`, which is a float for display (KB: amounts are
@@ -273,9 +278,27 @@ interface TokenBalance {
 interface WalletBalances {
   sbtc: TokenBalance; stx: TokenBalance; usdcx: TokenBalance;
   usdh: TokenBalance; susdh: TokenBalance; aeusdc: TokenBalance;
-  /** The coins of the stSTX, ZEST and LEO pools (17 September). Priced from Tenero, never pegged. */
+  /** The coins of the stSTX, ZEST and LEO pools (17 September). Priced like every other coin, never pegged. */
   ststx: TokenBalance; zest: TokenBalance; leo: TokenBalance;
 }
+
+/**
+ * One whole coin's dollar price, used only when two live sources agree on it (see `checkedPrices`). Null when they
+ * did not this run, never 0 and never a peg: the dollar coins are checked like the rest. aeUSDC has one source, so
+ * it is always null.
+ */
+interface ScanPrices {
+  sbtc: number | null; stx: number | null; usdcx: number | null; usdh: number | null; aeusdc: number | null;
+  ststx: number | null; zest: number | null; leo: number | null;
+}
+
+/** A balance as it leaves the engine: every figure null when the balance read failed. */
+type PublishedBalance = Omit<TokenBalance, "amount" | "atomic" | "locked" | "locked_atomic"> & {
+  amount: number | null; atomic: string | null; locked?: number | null; locked_atomic?: string | null;
+};
+
+/** The scan as it leaves the engine, from `publishScan`. */
+type PublishedScan = Omit<ScoutResult, "balances"> & { balances: Record<keyof WalletBalances, PublishedBalance> };
 
 /**
  * Which of the reads behind `balances` and `prices` actually returned.
@@ -295,7 +318,7 @@ interface WalletBalances {
  * and only four are needed for the old "ok", so the one read that carries the
  * person's own money can fail while the run still calls itself healthy: an
  * observed failure run kept SEVEN sources and reported `status: "ok"` with
- * `hiro-balances` quietly absent from the list. `smartx-app/server.ts` records
+ * `hiro-balances` quietly absent from the list. SmartX's server records
  * the same trap against the sibling skill and notes that no server-side check
  * can see it, because the only evidence was that one string missing from an
  * array. So the scout states it in a field instead of leaving it to be inferred.
@@ -318,12 +341,23 @@ interface ScoutAvailability {
   price_sbtc: boolean;
   /** A usable STX price came back. False means the STX USD column is unknown. */
   price_stx: boolean;
+  /** The dollar coins' checked prices. aeUSDC's is always false: no second live source lists it. */
+  price_usdcx: boolean;
+  price_usdh: boolean;
+  price_aeusdc: boolean;
   /** Usable stSTX, ZEST and LEO prices came back. False means that coin's USD column is unknown. */
   price_ststx: boolean;
   price_zest: boolean;
   price_leo: boolean;
+  /** Hermetica's USDh-per-sUSDh rate came back, which is what values sUSDh. False means its USD column is unknown. */
+  price_susdh: boolean;
   /** Plain names of the reads that did not return, for a person to read directly. */
   unavailable: string[];
+  /**
+   * Each coin held with no checked dollar price, and why, as "ZEST: <reason>". Its amount is known; only its dollar
+   * figures are null. This is not a failed read and does not mark the scan degraded.
+   */
+  unpriced: string[];
 }
 
 interface ZestHolding { asset: string; shares: string; amount: number }
@@ -354,13 +388,26 @@ interface ZestPosition {
 }
 interface GranitePosition {
   has_position: boolean; detail: string;
+  /**
+   * "unknown" when the supply or the loan read failed, kept apart from "none": "you have nothing there" and "we
+   * could not look" are different answers about somebody's money.
+   */
+  state?: "held" | "none" | "unknown";
   supply_apy_pct?: number; borrow_apr_pct?: number; utilization_pct?: number;
   accepted_token: string; // "aeUSDC", NOT sBTC
-  lp_shares?: string; // raw share count from on-chain position
+  /** LP token shares held in the wallet, raw: a Granite supply is this token. Absent when it could not be read. */
+  lp_shares?: string;
+  /** True when get-user-position holds an account: collateral posted, a loan perhaps owed. */
+  loan?: boolean;
+  /** True only when the reads behind `supply_apy_pct` came back whole. Otherwise that 0 is not a rate. */
+  supply_rate_read?: boolean;
 }
 interface HermeticaPosition {
   has_position: boolean; detail: string;
-  susdh_balance: number; exchange_rate: number; apy_estimate_pct: number;
+  /** Null when not read: never a stand-in 1.0, and never a stand-in yield. */
+  susdh_balance: number; exchange_rate: number | null; apy_estimate_pct: number | null;
+  /** The unstaking wait Hermetica set for this wallet, in seconds; null when it could not be read. */
+  cooldown_seconds: number | null;
   staking_enabled: boolean;
 }
 interface HodlmmUserPool {
@@ -451,15 +498,22 @@ interface YieldOption {
    */
   sides: OptionSides;
   pool_id?: string;
-  daily_usd: number; monthly_usd: number; gas_to_enter_stx: number;
+  /** Null when a coin it is sized from has no price this run: an option is never sized from a value nobody read. */
+  daily_usd: number | null; monthly_usd: number | null; gas_to_enter_stx: number;
   swap_cost_note: string | null; note: string;
-  ytg_ratio: number;       // 7d projected yield / gas cost in USD (>3 = profitable); set by post-processing
-  ytg_profitable: boolean; // true if 7d yield > 3x gas cost; set by post-processing
+  /** 7d projected yield / gas cost in USD (>3 = profitable), set by `applyYtg`. Null when either side has no price. */
+  ytg_ratio: number | null;
+  ytg_profitable: boolean | null;
 }
 
 interface BreakPrices {
   hodlmm_range_exit_low_usd: number | null; hodlmm_range_exit_high_usd: number | null;
-  current_sbtc_price_usd: number;
+  /** The pool the two range exits belong to. Null when no held pool prices sBTC in dollars. */
+  hodlmm_range_exit_pool: string | null;
+  /** Why an exit of that pool is null: what the chain answered instead of a price. Null when both were read. */
+  hodlmm_range_exit_unread: string | null;
+  /** Null when the sBTC price did not come back: never 0. */
+  current_sbtc_price_usd: number | null;
 }
 
 // PoR types
@@ -518,8 +572,13 @@ interface ScoutResult {
    * zero out of either: see `ScoutAvailability`.
    */
   available: ScoutAvailability;
+  /**
+   * Amounts are 0 inside the engine when the balance read failed, and every path that sizes anything checks
+   * `available.balances` first. What leaves the engine goes through `publishScan`, which hands those amounts on
+   * as null, never as 0.
+   */
   balances: WalletBalances;
-  prices: { sbtc: number; stx: number; usdcx: number; usdh: number; aeusdc: number };
+  prices: ScanPrices;
   positions: { zest: ZestPosition; hermetica: HermeticaPosition; granite: GranitePosition; hodlmm: HodlmmPositions };
   options: YieldOption[];
   /**
@@ -530,10 +589,11 @@ interface ScoutResult {
    * The two do NOT share one condition, and saying they did was wrong: a dead
    * price feed on a token the person actually holds leaves the amounts correct
    * but makes any dollar TOTAL an understatement, so `idle_capital_usd` also
-   * goes null there while `opportunity_cost_daily_usd` stays a number. Written
-   * out because a consumer reading "null when the balance read failed" would
-   * conclude that `available.balances === true` guarantees a number here, and
-   * would then meet a null on a Tenero outage.
+   * goes null there while `opportunity_cost_daily_usd` stays a number unless a
+   * rate could not be read. Written out because a consumer reading "null when the
+   * balance read failed" would conclude that `available.balances === true`
+   * guarantees a number here, and would then meet a null whenever a coin held
+   * has no checked price.
    */
   best_move: { recommendation: string; idle_capital_usd: number | null; opportunity_cost_daily_usd: number | null };
   break_prices: BreakPrices;
@@ -565,7 +625,8 @@ interface EngineResult {
    */
   status: "ok" | "degraded" | "preview" | "refused" | "partial" | "error";
   command: string; disclaimer: string;
-  scout?: ScoutResult; reserve?: ReserveResult; guardian?: GuardianResult;
+  /** Through `publishScan`: a balance the run could not read is null here, never 0. */
+  scout?: PublishedScan; reserve?: ReserveResult; guardian?: GuardianResult;
   action?: { description: string; txids?: string[]; details?: Record<string, unknown> };
   refusal_reasons?: string[]; error?: string;
 }
@@ -643,8 +704,8 @@ async function fetchBitflowPools(maxAgeMs: number = POOLS_CACHE_TTL_MS): Promise
 //      the limit counts requests per second, which a concurrency cap does not
 //      bound: five in flight against a fast endpoint is still fifty a second.
 //      The gap is global rather than per host. Hiro is the one with the limit we
-//      hit, but Tenero, Bitflow and mempool.space have their own and this engine
-//      bursts at all four; one number is also one thing for a reviewer to check.
+//      hit, but Bitflow and mempool.space have their own and this engine bursts
+//      at all three; one number is also one thing for a reviewer to check.
 //      70ms allows about 14 a second, under 20 with room for the app's own reads
 //      against the same API from the same address.
 //
@@ -1125,15 +1186,316 @@ function verifyBech32mTestVectors(): { pass: boolean; detail: string } {
 // ==  SCOUT MODULE
 // =============================================================================
 
+// ── Dollar prices: two live sources that agree ─────────────────────────────────
+//
+// stacks-alpha-engine and zbg-yield-scout keep this block word for word (skills are installed one directory at a
+// time), and a test runs both on the same answers.
+
 /**
- * One whole coin's dollar price from a Tenero token answer, `price.current_price` first, else `price_usd`, or 0 when
- * neither is a positive finite number (0 is read as "no price", never as a quote).
+ * A dollar price is used only when two live sources agree on it: Bitflow's app pool list and CoinGecko. They must be
+ * less than this many percent apart, measured against the lower figure. Read 7 December 2026: the live coins sat
+ * 0.02% to 0.8% apart, while a frozen feed sat 57% above the market and Bitflow's ZEST was 101% from CoinGecko's.
+ *
+ * What the check proves differs by coin. For sBTC (checked against Bitcoin) and STX the two sources are independent.
+ * For USDCx, USDh, stSTX and LEO, CoinGecko takes its figure from Bitflow's own markets, so there the check catches a
+ * frozen or broken feed, not a wrong Bitflow market.
  */
-export function teneroQuoteUsd(body: unknown): number {
-  const d = (body as Record<string, Record<string, unknown>> | null)?.data;
-  const current = (d?.price as Record<string, unknown> | undefined)?.current_price;
-  const v = typeof current === "number" ? current : d?.price_usd;
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
+export const PRICE_AGREEMENT_PCT = 3;
+
+/** The oldest CoinGecko's figure may be, by its own publish time, and still count as live. */
+export const PRICE_MAX_AGE_S = 180;
+
+/** How far ahead of this clock CoinGecko's publish time may be: clocks drift by seconds, never by minutes. */
+export const PRICE_CLOCK_ALLOWANCE_S = 10;
+
+const PRICE_TIMEOUT_MS = 10_000;
+const BITFLOW_POOLS_URL = "https://bff.bitflowapis.finance/api/app/v1/pools";
+const COINGECKO_PRICE_URL = "https://api.coingecko.com/api/v3/simple/price";
+
+/**
+ * Each coin's two sources: the contract Bitflow's pool list names it by, and its CoinGecko id. sBTC is checked against
+ * Bitcoin's own price, so an sBTC that strays from Bitcoin by the margin above has no price rather than a wrong one;
+ * STX is the chain's own coin; every other id was checked on 7 December 2026 against the Stacks contract CoinGecko
+ * lists for it. aeUSDC is in no Bitflow pool, so it has one source and never a price. sUSDh is valued from USDh's
+ * price and Hermetica's own rate.
+ */
+export const PRICE_SOURCES = {
+  sbtc: { name: "sBTC", bitflow: "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token", coingecko: "bitcoin" },
+  stx: { name: "STX", bitflow: "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2", coingecko: "blockstack" },
+  usdcx: { name: "USDCx", bitflow: "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx", coingecko: "usdcx-stacks" },
+  usdh: { name: "USDh", bitflow: "SPN5AKG35QZSK2M8GAMR4AFX45659RJHDW353HSG.usdh-token-v1", coingecko: "hermetica-usdh" },
+  ststx: { name: "stSTX", bitflow: "SP4SZE494VC2YC5JYG7AYFQ44F5Q4PYV7DVMDPBG.ststx-token", coingecko: "stacking-dao" },
+  zest: { name: "ZEST", bitflow: "SP1A27KFY4XERQCCRCARCYD1CC5N7M6688BSYADJ7.zest-token", coingecko: "zest-protocol" },
+  leo: { name: "LEO", bitflow: "SP1AY6K3PQV5MRT6R4S671NWW2FRVPKM0BR162CT6.leo-token", coingecko: "leopold" },
+} as const;
+export type PricedCoin = keyof typeof PRICE_SOURCES;
+
+/** Every coin's checked price or null, why each null one has none, and a source name for each coin priced. */
+export type CheckedPrices = {
+  usd: Record<PricedCoin, number | null>;
+  unread: Partial<Record<PricedCoin, string>>;
+  sources: string[];
+};
+
+/** One answer as it came back: its JSON body, or why there is none. */
+export type PriceAnswer = { body: unknown } | { failed: string };
+
+const positiveFinite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+
+/**
+ * Bitflow's pool list as contract to dollar price. A contract that any pool lists without a positive finite price,
+ * or that two pools list at different prices, is left out: a source that disagrees with itself is not one.
+ */
+export function bitflowPrices(body: unknown): Map<string, number> {
+  const out = new Map<string, number>();
+  const bad = new Set<string>();
+  const data = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>).data : undefined;
+  if (!Array.isArray(data)) return out;
+  for (const pool of data) {
+    const tokens = pool && typeof pool === "object" ? (pool as Record<string, unknown>).tokens : undefined;
+    if (!tokens || typeof tokens !== "object") continue;
+    for (const side of ["tokenX", "tokenY"]) {
+      const t = (tokens as Record<string, unknown>)[side];
+      const contract = t && typeof t === "object" ? (t as Record<string, unknown>).contract : undefined;
+      if (typeof contract !== "string") continue;
+      const price = (t as Record<string, unknown>).priceUsd;
+      if (!positiveFinite(price) || (out.has(contract) && out.get(contract) !== price)) bad.add(contract);
+      else out.set(contract, price);
+    }
+  }
+  for (const c of bad) out.delete(c);
+  return out;
+}
+
+/** CoinGecko's answer as id to dollar price and publish time in unix seconds. An entry missing either is left out. */
+export function coingeckoPrices(body: unknown): Map<string, { usd: number; at: number }> {
+  const out = new Map<string, { usd: number; at: number }>();
+  if (!body || typeof body !== "object" || Array.isArray(body)) return out;
+  for (const [id, entry] of Object.entries(body as Record<string, unknown>)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const { usd, last_updated_at: at } = entry as Record<string, unknown>;
+    if (positiveFinite(usd) && positiveFinite(at)) out.set(id, { usd, at });
+  }
+  return out;
+}
+
+/**
+ * One coin's price from its two figures: CoinGecko's, when both were read, CoinGecko's is at most PRICE_MAX_AGE_S
+ * old and at most PRICE_CLOCK_ALLOWANCE_S ahead of this clock, and the two are less than PRICE_AGREEMENT_PCT apart.
+ * Otherwise null, with the reason in words. Each test is written so that a NaN anywhere refuses.
+ */
+export function agreedPrice(
+  bitflow: number | undefined, coingecko: { usd: number; at: number } | undefined, nowS: number,
+): { usd: number; why: null } | { usd: null; why: string } {
+  if (!positiveFinite(bitflow)) return { usd: null, why: "Bitflow's pool list gave no price for it" };
+  if (!coingecko || !positiveFinite(coingecko.usd) || !positiveFinite(coingecko.at)) return { usd: null, why: "CoinGecko gave no price for it" };
+  const age = nowS - coingecko.at;
+  if (!(age >= -PRICE_CLOCK_ALLOWANCE_S && age <= PRICE_MAX_AGE_S)) {
+    return { usd: null, why: `CoinGecko's price was published ${Number.isFinite(age) ? Math.round(Math.abs(age)) : "an unknown number of"} seconds ${age < 0 ? "ahead of this clock" : "ago"}, more than ${age < 0 ? PRICE_CLOCK_ALLOWANCE_S : PRICE_MAX_AGE_S}` };
+  }
+  const apart = Math.abs(bitflow - coingecko.usd) / Math.min(bitflow, coingecko.usd) * 100;
+  if (!(apart < PRICE_AGREEMENT_PCT)) {
+    return { usd: null, why: `Bitflow ($${bitflow}) and CoinGecko ($${coingecko.usd}) are ${apart.toFixed(1)}% apart, not under ${PRICE_AGREEMENT_PCT}%` };
+  }
+  return { usd: coingecko.usd, why: null };
+}
+
+/** Every coin's price from the two answers. A failed answer leaves every coin null, with the reason it gave. */
+export function checkedPrices(bitflow: PriceAnswer, coingecko: PriceAnswer, nowS: number): CheckedPrices {
+  const b = "body" in bitflow ? bitflowPrices(bitflow.body) : new Map<string, number>();
+  const g = "body" in coingecko ? coingeckoPrices(coingecko.body) : new Map<string, { usd: number; at: number }>();
+  const usd = {} as Record<PricedCoin, number | null>;
+  const unread: Partial<Record<PricedCoin, string>> = {};
+  const sources: string[] = [];
+  for (const coin of Object.keys(PRICE_SOURCES) as PricedCoin[]) {
+    const src = PRICE_SOURCES[coin];
+    const p = "failed" in bitflow ? { usd: null, why: `Bitflow's pool list did not answer (${bitflow.failed})` }
+      : "failed" in coingecko ? { usd: null, why: `CoinGecko did not answer (${coingecko.failed})` }
+      : agreedPrice(b.get(src.bitflow), g.get(src.coingecko), nowS);
+    usd[coin] = p.usd;
+    if (p.usd === null) unread[coin] = p.why ?? "no price";
+    else sources.push(`checked-price-${coin}`);
+  }
+  return { usd, unread, sources };
+}
+
+/** One answer's JSON body, or why there is none. Never retried: a throttled answer is a failed read, said as one. */
+async function priceAnswer(url: string, fetcher: typeof fetch): Promise<PriceAnswer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PRICE_TIMEOUT_MS);
+  try {
+    const res = await fetcher(url, { signal: controller.signal, headers: { Accept: "application/json", "User-Agent": "bff-skills" } });
+    if (res.status === 429) return { failed: "throttled, HTTP 429" };
+    if (!res.ok) return { failed: `HTTP ${res.status}` };
+    try {
+      return { body: await res.json() };
+    } catch {
+      return { failed: "the answer was not JSON" };
+    }
+  } catch (e) {
+    return { failed: e instanceof Error && e.name === "AbortError" ? "timed out" : "the request failed" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Both sources, each asked once for this run, and every coin's checked price. `fetcher` is passed in only by tests. */
+export async function readCheckedPrices(fetcher: typeof fetch = fetch): Promise<CheckedPrices> {
+  const ids = Object.values(PRICE_SOURCES).map((s) => s.coingecko).join(",");
+  const [bitflow, coingecko] = await Promise.all([
+    priceAnswer(BITFLOW_POOLS_URL, fetcher),
+    priceAnswer(`${COINGECKO_PRICE_URL}?ids=${ids}&vs_currencies=usd&include_last_updated_at=true`, fetcher),
+  ]);
+  return checkedPrices(bitflow, coingecko, Date.now() / 1000);
+}
+// End of the shared dollar price block.
+
+const DIGITS = /^[0-9]+$/;
+
+/** Hiro's balance answer once it is known to be clean: STX, the locked part of it, and the token map. */
+export type HiroBalances = { stx: bigint; locked: bigint; tokens: Record<string, { balance: string }> };
+
+/**
+ * Hiro's balance answer, or null when it is not a clean one. Clean means `stx.balance` and `stx.locked` are strings
+ * of digits, `fungible_tokens` is a map, and every token named in `tokensRead` that the map holds carries a digit
+ * string balance. Anything else (a failed read, an empty body, a renamed field, a number where a string belongs) is a
+ * balance nobody read, and a balance nobody read is never 0.
+ *
+ * zbg-yield-scout keeps the same function word for word (skills are installed one directory at a time).
+ */
+export function readHiroBalances(body: unknown, tokensRead: readonly string[]): HiroBalances | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const b = body as Record<string, unknown>;
+  const stx = b.stx && typeof b.stx === "object" && !Array.isArray(b.stx) ? b.stx as Record<string, unknown> : null;
+  if (!stx || typeof stx.balance !== "string" || !DIGITS.test(stx.balance) || typeof stx.locked !== "string" || !DIGITS.test(stx.locked)) return null;
+  const ft = b.fungible_tokens;
+  if (!ft || typeof ft !== "object" || Array.isArray(ft)) return null;
+  const tokens = ft as Record<string, unknown>;
+  for (const [key, entry] of Object.entries(tokens)) {
+    if (!tokensRead.some((t) => key.startsWith(t + "::"))) continue;
+    const balance = entry && typeof entry === "object" ? (entry as Record<string, unknown>).balance : undefined;
+    if (typeof balance !== "string" || !DIGITS.test(balance)) return null;
+  }
+  return { stx: BigInt(stx.balance), locked: BigInt(stx.locked), tokens: tokens as Record<string, { balance: string }> };
+}
+
+/** One token's balance from a clean answer, by contract: 0 when the wallet holds none of it. */
+function tokenUnits(hiro: HiroBalances, contract: string): bigint {
+  const key = Object.keys(hiro.tokens).find((k) => k.startsWith(contract + "::"));
+  return key === undefined ? 0n : BigInt(hiro.tokens[key].balance);
+}
+
+/** A dollar value. None of anything is worth $0 whatever the price; otherwise no price, no figure. */
+function valueUsd(amount: number, price: number | null): number | null {
+  return amount === 0 ? 0 : price === null ? null : round(amount * price, 2);
+}
+
+/** Every coin's dollar value added up, or null when any of them has none. */
+export function sumUsd(balances: WalletBalances, keys: readonly (keyof WalletBalances)[]): number | null {
+  let sum = 0;
+  for (const k of keys) {
+    const u = balances[k].usd;
+    if (u === null) return null;
+    sum += u;
+  }
+  return round(sum, 2);
+}
+
+/** What the wallet read produced: balances, prices, which reads came back, and the sources that did. */
+export type WalletRead = {
+  balances: WalletBalances; prices: ScanPrices; available: ScoutAvailability;
+  /** The price check as it came back, for the coins valued after this read (sUSDh). */
+  checked: CheckedPrices;
+  /** Every fungible token the wallet holds, or null when the balance read failed or was not clean. */
+  fungibleTokens: Record<string, { balance: string }> | null;
+  /** STX locked in stacking, in microSTX, at most the STX balance. */
+  lockedMicro: bigint;
+  sources: string[];
+};
+
+const WALLET_TOKENS = [SBTC_TOKEN, USDCX_TOKEN, AEUSDC_TOKEN, USDH_TOKEN, SUSDH_TOKEN, STSTX_TOKEN, ZEST_TOKEN, LEO_TOKEN] as const;
+/** Every coin the wallet table shows. */
+const WALLET_KEYS = ["sbtc", "stx", "usdcx", "usdh", "susdh", "aeusdc", "ststx", "zest", "leo"] as const;
+
+/** Why aeUSDC never has a dollar price here. */
+const AEUSDC_UNPRICED = "aeUSDC: only one live source could price it (Bitflow's pool list does not carry it), and one is not enough";
+
+/**
+ * The wallet's balances and prices from the Hiro balance answer and the checked prices, each null when it did not
+ * come back. Pure, so every shape either can take is testable.
+ *
+ * A balance answer that is not clean is unread: `available.balances` is false, amounts stay 0 inside the engine
+ * only (every sizing path checks the flag, and `publishScan` hands them on as null), and every dollar value is null.
+ * A coin with no checked price keeps its amount and has no dollar value, so no option is sized from it, and it is
+ * named in `available.unpriced` when the wallet holds some.
+ */
+export function walletRead(hiroBody: unknown, checked: CheckedPrices): WalletRead {
+  const sources: string[] = [];
+  const hiro = readHiroBalances(hiroBody, WALLET_TOKENS);
+  if (hiro) sources.push("hiro-balances");
+  sources.push(...checked.sources);
+  const units = (contract: string) => hiro ? tokenUnits(hiro, contract) : 0n;
+  const stxMicro = hiro ? hiro.stx : 0n;
+  // Hiro's `stx.balance` includes STX locked in stacking; `stx.locked` is that part.
+  const lockedMicro = hiro ? (hiro.locked > stxMicro ? stxMicro : hiro.locked) : 0n;
+  const sbtcSats = units(SBTC_TOKEN), usdcxMicro = units(USDCX_TOKEN), aeUsdcMicro = units(AEUSDC_TOKEN);
+  const usdhSats = units(USDH_TOKEN), susdhSats = units(SUSDH_TOKEN), ststxMicro = units(STSTX_TOKEN);
+  const zestMicro = units(ZEST_TOKEN), leoMicro = units(LEO_TOKEN);
+
+  const usd = checked.usd;
+  // sBTC and STX are rounded for display only; balances are valued at the unrounded price. The others stay unrounded:
+  // at LEO's price any fixed rounding is a zero.
+  const prices: ScanPrices = {
+    sbtc: usd.sbtc === null ? null : round(usd.sbtc, 2), stx: usd.stx === null ? null : round(usd.stx, 4),
+    usdcx: usd.usdcx, usdh: usd.usdh, aeusdc: null,
+    ststx: usd.ststx, zest: usd.zest, leo: usd.leo,
+  };
+
+  const unavailable: string[] = [];
+  if (!hiro) unavailable.push("wallet balances (Hiro)");
+  // Said only when the wallet holds some: a missing price for a coin nobody here holds changes no figure.
+  const held: Array<[PricedCoin, bigint]> = [
+    ["sbtc", sbtcSats], ["stx", stxMicro], ["usdcx", usdcxMicro], ["usdh", usdhSats],
+    ["ststx", ststxMicro], ["zest", zestMicro], ["leo", leoMicro],
+  ];
+  const unpriced = hiro
+    ? held.filter(([c, n]) => n > 0n && usd[c] === null).map(([c]) => `${PRICE_SOURCES[c].name}: ${checked.unread[c] ?? "no price"}`)
+    : [];
+  if (hiro && aeUsdcMicro > 0n) unpriced.push(AEUSDC_UNPRICED);
+  const available: ScoutAvailability = {
+    balances: hiro !== null,
+    price_sbtc: prices.sbtc !== null,
+    price_stx: prices.stx !== null,
+    price_usdcx: prices.usdcx !== null,
+    price_usdh: prices.usdh !== null,
+    price_aeusdc: false,
+    price_ststx: prices.ststx !== null,
+    price_zest: prices.zest !== null,
+    price_leo: prices.leo !== null,
+    // Set once the Hermetica rate is read.
+    price_susdh: false,
+    unavailable,
+    unpriced,
+  };
+
+  // No balance read, no dollar value: an amount nobody read is worth nothing anyone can state.
+  const coin = (atomic: bigint, scale: number, digits: number, price: number | null): TokenBalance => {
+    const amount = round(Number(atomic) / scale, digits);
+    return { amount, usd: hiro ? valueUsd(amount, price) : null, atomic: atomic.toString() };
+  };
+  const balances: WalletBalances = {
+    sbtc: coin(sbtcSats, 1e8, 8, usd.sbtc),
+    stx: { ...coin(stxMicro, 1e6, 6, usd.stx), locked: round(Number(lockedMicro) / 1e6, 6), locked_atomic: lockedMicro.toString() },
+    usdcx: coin(usdcxMicro, 1e6, 6, usd.usdcx),
+    usdh: coin(usdhSats, 1e8, 8, usd.usdh),
+    // Valued from the Hermetica rate once it is read.
+    susdh: coin(susdhSats, 1e8, 8, null),
+    aeusdc: coin(aeUsdcMicro, 1e6, 6, null),
+    ststx: coin(ststxMicro, 1e6, 6, usd.ststx),
+    zest: coin(zestMicro, 1e6, 6, usd.zest),
+    leo: coin(leoMicro, 1e6, 6, usd.leo),
+  };
+  return { balances, prices, available, checked, fungibleTokens: hiro ? hiro.tokens : null, lockedMicro, sources };
 }
 
 async function scoutWallet(wallet: string): Promise<ScoutResult> {
@@ -1144,209 +1506,69 @@ async function scoutWallet(wallet: string): Promise<ScoutResult> {
   const allSources: string[] = [];
 
   // -- Balances + prices ------------------------------------------------------
-  const [hiroBalance, teneroSbtc, teneroStx, teneroStstx, teneroZest, teneroLeo] = await Promise.all([
+  const [hiroBalance, checked] = await Promise.all([
     fetchJson<Record<string, unknown>>(`${HIRO_API}/extended/v1/address/${wallet}/balances`).catch(() => null),
-    fetchJson<Record<string, unknown>>(`${TENERO_API}/v1/stacks/tokens/${SBTC_TOKEN}`).catch(() => null),
-    fetchJson<Record<string, unknown>>(`${TENERO_API}/v1/stacks/tokens/stx`).catch(() => null),
-    fetchJson<Record<string, unknown>>(`${TENERO_API}/v1/stacks/tokens/${STSTX_TOKEN}`).catch(() => null),
-    fetchJson<Record<string, unknown>>(`${TENERO_API}/v1/stacks/tokens/${ZEST_TOKEN}`).catch(() => null),
-    fetchJson<Record<string, unknown>>(`${TENERO_API}/v1/stacks/tokens/${LEO_TOKEN}`).catch(() => null),
+    readCheckedPrices(),
   ]);
-  if (hiroBalance) allSources.push("hiro-balances");
-  if (teneroSbtc) allSources.push("tenero-sbtc-price");
-  if (teneroStx) allSources.push("tenero-stx-price");
-  if (teneroStstx) allSources.push("tenero-ststx-price");
-  if (teneroZest) allSources.push("tenero-zest-price");
-  if (teneroLeo) allSources.push("tenero-leo-price");
-
-  // Whether the balance read RETURNED, recorded before any of its values are
-  // touched. Everything below this line reads a zero out of a null response
-  // without being able to tell the difference, so the difference is captured
-  // here and carried on the result. See `ScoutAvailability`.
-  const balancesAvailable = hiroBalance !== null;
-
-  const stxMicro = BigInt(((hiroBalance as Record<string, Record<string, string>>)?.stx?.balance) ?? "0");
-  const ft = (hiroBalance as Record<string, Record<string, Record<string, string>>>)?.fungible_tokens ?? {};
-
-  function ftBalance(contractPrefix: string): bigint {
-    const key = Object.keys(ft).find(k => k.startsWith(contractPrefix));
-    return BigInt(ft[key ?? ""]?.balance ?? "0");
-  }
-
-  const sbtcSats    = ftBalance(SBTC_TOKEN);
-  const usdcxMicro  = ftBalance(USDCX_TOKEN);
-  const aeUsdcMicro = ftBalance(AEUSDC_TOKEN);
-  const usdhSats    = ftBalance(USDH_TOKEN);
-  const susdhSats   = ftBalance(SUSDH_TOKEN);
-  const ststxMicro  = ftBalance(STSTX_TOKEN);
-  const zestMicro   = ftBalance(ZEST_TOKEN);
-  const leoMicro    = ftBalance(LEO_TOKEN);
-
-  // Prices
-  const sd = (teneroSbtc as Record<string, Record<string, unknown>>)?.data as Record<string, unknown> | undefined;
-  const sbtcPrice = (sd?.price_usd as number) ?? ((sd?.price as Record<string, number>)?.current_price) ?? 0;
-  const xd = (teneroStx as Record<string, Record<string, unknown>>)?.data as Record<string, unknown> | undefined;
-  const stxPrice = (xd?.price_usd as number) ?? ((xd?.price as Record<string, number>)?.current_price) ?? 0;
-  // The three new coins read `price.current_price` first: `price_usd` is a rounded field, and one LEO is about
-  // $0.0001, where rounding is a zero or a tenfold error. Recorded 2026-09-17: stSTX current 0.29344 (price_usd
-  // 0.29276), ZEST 0.12820 (0.12818), LEO 0.00010273 (0.00010403). Anything not a positive number is no price.
-  const ststxPrice = teneroQuoteUsd(teneroStstx);
-  const zestPrice = teneroQuoteUsd(teneroZest);
-  const leoPrice = teneroQuoteUsd(teneroLeo);
-
-  // A price of 0 is treated as "did not return", not as a quote. Both prices are
-  // read through `?? 0`, so a dead feed, an empty body and a renamed field all
-  // arrive here as the number zero, and neither of these two tokens is ever
-  // genuinely worth nothing. Judging the VALUE rather than the response object
-  // catches the schema-change case that a null check alone would miss.
-  const priceSbtcAvailable = sbtcPrice > 0;
-  const priceStxAvailable = stxPrice > 0;
-  const priceStstxAvailable = ststxPrice > 0;
-  const priceZestAvailable = zestPrice > 0;
-  const priceLeoAvailable = leoPrice > 0;
-
-  const unavailable: string[] = [];
-  if (!balancesAvailable)   unavailable.push("wallet balances (Hiro)");
-  if (!priceSbtcAvailable)  unavailable.push("sBTC price (Tenero)");
-  if (!priceStxAvailable)   unavailable.push("STX price (Tenero)");
-  // Said only when the wallet holds some: a missing price for a coin nobody here holds changes no figure, and
-  // listing it would mark every scan of every wallet as a partial read.
-  if (!priceStstxAvailable && ststxMicro > 0n) unavailable.push("stSTX price (Tenero)");
-  if (!priceZestAvailable && zestMicro > 0n)   unavailable.push("ZEST price (Tenero)");
-  if (!priceLeoAvailable && leoMicro > 0n)     unavailable.push("LEO price (Tenero)");
-  const available: ScoutAvailability = {
-    balances: balancesAvailable,
-    price_sbtc: priceSbtcAvailable,
-    price_stx: priceStxAvailable,
-    price_ststx: priceStstxAvailable,
-    price_zest: priceZestAvailable,
-    price_leo: priceLeoAvailable,
-    unavailable,
-  };
-
-  // Stablecoins pegged at $1
-  const usdhPrice = 1.0;
-  const aeUsdcPrice = 1.0;
-  const usdcxPrice = 1.0;
-
-  const sbtcAmt    = Number(sbtcSats) / 1e8;
-  const stxAmt     = Number(stxMicro) / 1e6;
-  const usdcxAmt   = Number(usdcxMicro) / 1e6;
-  const usdhAmt    = Number(usdhSats) / 1e8;
-  const susdhAmt   = Number(susdhSats) / 1e8;
-  const aeUsdcAmt  = Number(aeUsdcMicro) / 1e6;
-  const ststxAmt   = Number(ststxMicro) / 1e6;
-  const zestAmt    = Number(zestMicro) / 1e6;
-  const leoAmt     = Number(leoMicro) / 1e6;
-
-  const balances: WalletBalances = {
-    sbtc:   { amount: round(sbtcAmt, 8),   usd: round(sbtcAmt * sbtcPrice, 2),   atomic: sbtcSats.toString() },
-    stx:    { amount: round(stxAmt, 6),     usd: round(stxAmt * stxPrice, 2),     atomic: stxMicro.toString() },
-    usdcx:  { amount: round(usdcxAmt, 6),   usd: round(usdcxAmt * usdcxPrice, 2), atomic: usdcxMicro.toString() },
-    usdh:   { amount: round(usdhAmt, 8),    usd: round(usdhAmt * usdhPrice, 2),   atomic: usdhSats.toString() },
-    susdh:  { amount: round(susdhAmt, 8),   usd: round(susdhAmt * usdhPrice, 2),  atomic: susdhSats.toString() },
-    aeusdc: { amount: round(aeUsdcAmt, 6),  usd: round(aeUsdcAmt * aeUsdcPrice, 2), atomic: aeUsdcMicro.toString() },
-    ststx:  { amount: round(ststxAmt, 6),   usd: round(ststxAmt * ststxPrice, 2), atomic: ststxMicro.toString() },
-    zest:   { amount: round(zestAmt, 6),    usd: round(zestAmt * zestPrice, 2),   atomic: zestMicro.toString() },
-    leo:    { amount: round(leoAmt, 6),     usd: round(leoAmt * leoPrice, 2),     atomic: leoMicro.toString() },
-  };
-  // Unrounded for the new coins: at LEO's price any fixed rounding is a zero.
-  const prices = { sbtc: round(sbtcPrice, 2), stx: round(stxPrice, 4), usdcx: 1.0, usdh: 1.0, aeusdc: 1.0, ststx: ststxPrice, zest: zestPrice, leo: leoPrice };
+  // Whether each read came back clean is decided here, before any value is touched, and carried on the result.
+  // See `ScoutAvailability`.
+  const read = walletRead(hiroBalance, checked);
+  const { balances, prices, available } = read;
+  const unavailable = available.unavailable;
+  const stxLockedMicro = read.lockedMicro;
+  allSources.push(...read.sources);
+  const balancesAvailable = available.balances;
+  const susdhSats = BigInt(balances.susdh.atomic);
 
   // -- Positions in parallel --------------------------------------------------
   const [zest, hermetica, granite, hodlmm] = await Promise.all([
-    // A balance reply without its token map is passed as null, not as an empty
-    // map, so Zest reads as unknown rather than as a wallet with no shares.
-    scoutZest(wallet, callReadOnly, (hiroBalance as Record<string, unknown> | null)?.fungible_tokens
-      ? (ft as unknown as Record<string, { balance: string }>)
-      : null),
+    // A balance reply that is not clean is passed as null, not as an empty map,
+    // so Zest reads as unknown rather than as a wallet with no shares.
+    scoutZest(wallet, callReadOnly, read.fungibleTokens),
     scoutHermetica(wallet), scoutGranite(wallet), scoutHodlmm(wallet),
   ]);
   allSources.push(...zest.sources, ...hermetica.sources, ...granite.sources, ...hodlmm.sources);
-  // HODLMM positions priced from what they hold, from prices that were actually read.
-  hodlmm.positions = priceHodlmmHoldings(hodlmm.positions, {
-    sbtc: priceSbtcAvailable ? prices.sbtc : null,
-    stx: priceStxAvailable ? prices.stx : null,
-    usdcx: 1, aeusdc: 1, usdh: 1,
-    ststx: priceStstxAvailable ? prices.ststx : null,
-    zest: priceZestAvailable ? prices.zest : null,
-    leo: priceLeoAvailable ? prices.leo : null,
-  });
+  // sUSDh is a claim on USDh at Hermetica's rate, the same read the yield uses, so it is worth the rate times USDh's
+  // checked price. Valued at 1 USDh it read about 22% low. With no rate, or no USDh price, it is not valued at all.
+  const susdhRateRead = hermetica.position.exchange_rate !== null;
+  balances.susdh.usd = balancesAvailable ? susdhUsd(balances.susdh.atomic, hermetica.position.exchange_rate, checked.usd.usdh) : null;
+  available.price_susdh = susdhRateRead;
+  if (!susdhRateRead && susdhSats > 0n) unavailable.push("Hermetica rate (sUSDh could not be valued)");
+  else if (balancesAvailable && susdhSats > 0n && checked.usd.usdh === null) {
+    available.unpriced.push(`sUSDh: valued in USDh, which has no checked price (${checked.unread.usdh ?? "no price"})`);
+  }
+  // HODLMM positions priced from what they hold, from checked prices only. aeUSDC never has one.
+  hodlmm.positions = priceHodlmmHoldings(hodlmm.positions, hodlmmValuePrices(checked));
 
   // -- Fix Hermetica has_position from wallet sUSDh balance -------------------
   if (balances.susdh.amount > 0) {
     hermetica.position.has_position = true;
     hermetica.position.susdh_balance = balances.susdh.amount;
-    hermetica.position.detail = `${balances.susdh.amount} sUSDh staked (rate: ${hermetica.position.exchange_rate})`;
+    hermetica.position.detail = `${balances.susdh.amount} sUSDh staked (${hermetica.position.exchange_rate === null ? "rate not read" : `rate: ${hermetica.position.exchange_rate}`})`;
   }
 
   // -- Yield options (3-tier) -------------------------------------------------
-  const { options, sources: optSrc } = await getYieldOptions(balances, prices, granite.position, hermetica.position, zest.position);
+  // Sized from what can move: STX locked in stacking cannot until it unlocks.
+  const free = withoutLockedStx(balances, stxLockedMicro, prices.stx);
+  // No balance read, no option: every one would be sized from amounts nobody read, and "Need sBTC" told to a wallet
+  // that may hold it is a false statement about their money.
+  const { options, sources: optSrc, ratesUnread } = balancesAvailable
+    ? await getYieldOptions(free, prices, granite.position, hermetica.position, zest.position)
+    : { options: [] as YieldOption[], sources: [] as string[], ratesUnread: [] as string[] };
   allSources.push(...optSrc);
 
   // -- Best move --------------------------------------------------------------
-  const walletUsd = balances.sbtc.usd + balances.stx.usd + balances.usdcx.usd + balances.usdh.usd + balances.susdh.usd + balances.aeusdc.usd
-    + balances.ststx.usd + balances.zest.usd + balances.leo.usd;
-  const move = bestMove(options);
-  const bestOpt = move.best;
-  let recommendation = "No yield opportunities available for your current holdings.";
-  let opportunityCost: number | null = 0;
-  let idleCapital: number | null = round(walletUsd, 2);
-
-  // A holding whose price did not come back, where the person actually holds
-  // some. The AMOUNT is known and correct; only its dollar value is missing, so
-  // any total that silently drops it understates what they have.
-  const unpricedHolding = (!priceSbtcAvailable && balances.sbtc.amount > 0)
-    || (!priceStxAvailable && balances.stx.amount > 0)
-    || (!priceStstxAvailable && balances.ststx.amount > 0)
-    || (!priceZestAvailable && balances.zest.amount > 0)
-    || (!priceLeoAvailable && balances.leo.amount > 0);
-
-  const outOfRange = hodlmm.positions.pools.filter(p => !p.in_range);
-  if (outOfRange.length > 0) {
-    recommendation = `WARNING: ${outOfRange.length} HODLMM position(s) OUT OF RANGE (${outOfRange.map(p => p.name).join(", ")}). Consider rebalancing.`;
-    opportunityCost = bestOpt?.daily_usd ?? 0;
-  // No wallet-size cutoff here. This branch used to require `walletUsd > 10`,
-  // which meant the headline verdict a person reads FIRST still told a small
-  // holder there was nothing for them, even after the deploy gate stopped
-  // refusing: a $3.93 wallet got two HODLMM pools at 377% and 298% APY in
-  // `options` and "No yield opportunities available for your current holdings"
-  // in `best_move`. Missing that copy is how a fix looks done and is not.
-  } else if (bestOpt && bestOpt.apy_pct > 0 && walletUsd > 0) {
-    // The option's OWN daily figure, not one recomputed from the whole wallet.
-    //
-    // This multiplied the entire wallet by the pool's APY while the options table
-    // multiplied only what can actually be paired. On a live wallet the two named
-    // the same pool on the same screen at $0.0831 and $0.0119 a day, a factor of
-    // seven, and the bigger one was the headline. A reader takes "missed" as what
-    // deploying would give them.
-    opportunityCost = move.dailyUsd;
-    recommendation = verdictLine(bestOpt, opportunityCost);
-  }
-
-  // The headline is overwritten LAST when the balance read failed, because every
-  // branch above computes from `balances` and every one of those numbers is a
-  // zero this run invented. "No yield opportunities available for your current
-  // holdings" is the worst of them: it is a ruling ABOUT their holdings, printed
-  // by a run that never saw their holdings, and it reads as a considered answer
-  // rather than as a missing one.
-  //
-  // The position reads are separate calls and survive a balance failure, so an
-  // out-of-range warning that DID come off chain is kept and attributed, instead
-  // of being thrown away with the unknown numbers.
-  if (!balancesAvailable) {
-    const positionNote = outOfRange.length > 0
-      ? ` Your deployed positions did read: ${outOfRange.length} HODLMM position(s) OUT OF RANGE (${outOfRange.map(p => p.name).join(", ")}).`
-      : "";
-    recommendation = `Could not read your wallet balances this run, so what you hold is UNKNOWN, not zero. Nothing in this report states how much you have. Did not respond: ${unavailable.join(", ")}. Run the scan again.${positionNote}`;
-    idleCapital = null;
-    opportunityCost = null;
-  } else if (unpricedHolding) {
-    // Amounts are real here, only the dollar conversion is missing, so the
-    // recommendation stands and the total is what has to stop claiming precision.
-    recommendation = `${recommendation} Dollar values are incomplete: ${unavailable.join(", ")} did not respond, and you hold some of what could not be priced.`;
-    idleCapital = null;
-  }
+  // Null when a coin held has no price: the wallet then holds something whose worth is unknown, never nothing.
+  const walletUsd = sumUsd(balances, WALLET_KEYS);
+  // Idle is only what sits unused in the wallet: never a stake, stSTX or locked STX, which are already at work.
+  const idleCapital = idleCapitalUsd(free, {
+    sbtc: available.price_sbtc, stx: available.price_stx, usdcx: available.price_usdcx, usdh: available.price_usdh,
+    aeusdc: available.price_aeusdc, zest: available.price_zest, leo: available.price_leo,
+  });
+  const bestMoveRead = scanHeadline({
+    options, walletUsd, idleCapital, outOfRange: hodlmm.positions.pools.filter(p => !p.in_range).map(p => p.name),
+    ratesUnread, balancesAvailable, unavailable, unpriced: available.unpriced,
+  });
 
   // -- Break prices -----------------------------------------------------------
   const { breakPrices, sources: bpSrc } = await getBreakPrices(hodlmm.positions, prices.sbtc);
@@ -1360,33 +1582,99 @@ async function scoutWallet(wallet: string): Promise<ScoutResult> {
   // whose absence changes a number a person acts on now flips the status by name
   // rather than by arithmetic, and the count is kept as an additional, weaker
   // condition rather than as the whole test.
-  const status = scanStatus({ balancesAvailable, priceSbtcAvailable, priceStxAvailable, zest: zest.position, sourceCount: allSources.length, hodlmm: hodlmm.positions });
+  // A coin with no checked price is not on this list: its amount was read and its dollar figures say why they are
+  // blank. SmartX totals positions with its own checked prices and needs this scan to finish as read.
+  const status = scanStatus({ balancesAvailable, zest: zest.position, sourceCount: allSources.length, hodlmm: hodlmm.positions, granite: granite.position, susdhRateUnread: !susdhRateRead && susdhSats > 0n });
 
   return {
     status,
     wallet, available, balances, prices,
     positions: { zest: zest.position, hermetica: hermetica.position, granite: granite.position, hodlmm: hodlmm.positions },
     options,
-    best_move: { recommendation, idle_capital_usd: idleCapital, opportunity_cost_daily_usd: opportunityCost },
+    best_move: bestMoveRead,
     break_prices: breakPrices,
     data_sources: [...new Set(allSources)],
   };
 }
 
+/**
+ * The one line a person acts on, with the idle figure and what leaving it idle misses.
+ *
+ * Every branch reads the wallet, so a failed balance read overwrites it last: "No yield opportunities available for
+ * your current holdings" from a run that never saw the holdings is a ruling about them, and reads as a considered
+ * answer rather than a missing one. The position reads are separate calls and survive a balance failure, so an
+ * out-of-range warning that did come off chain is kept and attributed.
+ *
+ * A rate that could not be read may be the best option there is, so it is said in the line, and "nothing pays" is
+ * said only when every rate was read.
+ */
+export function scanHeadline(a: {
+  options: YieldOption[]; walletUsd: number | null; idleCapital: number | null; outOfRange: string[];
+  ratesUnread: string[]; balancesAvailable: boolean; unavailable: string[]; unpriced: string[];
+}): { recommendation: string; idle_capital_usd: number | null; opportunity_cost_daily_usd: number | null } {
+  const move = bestMove(a.options);
+  const bestOpt = move.best;
+  const ratesNote = a.ratesUnread.length > 0
+    ? ` Some rates could not be read this run (${a.ratesUnread.join(", ")}), so an option may be missing.`
+    : "";
+  // With nothing ranked, no sentence may suggest the unread rates were looked at.
+  let recommendation = a.ratesUnread.length === 0
+    ? "No yield opportunities available for your current holdings."
+    : a.options.length === 0
+    ? `No option is ranked, and these rates could not be read this run: ${a.ratesUnread.join(", ")}. This is not a finding that nothing pays. Run the scan again.`
+    : `No option can be recommended from the rates that were read.${ratesNote}`;
+  // With a rate unread, what is missed is not known: never $0. Nothing idle misses nothing, whatever the rates.
+  let opportunityCost: number | null = a.ratesUnread.length > 0 && a.idleCapital !== 0 ? null : 0;
+  let idleCapital = a.idleCapital;
+
+  if (a.outOfRange.length > 0) {
+    recommendation = `WARNING: ${a.outOfRange.length} HODLMM position(s) OUT OF RANGE (${a.outOfRange.join(", ")}). Consider rebalancing.${ratesNote}`;
+    opportunityCost = bestOpt ? bestOpt.daily_usd : opportunityCost;
+  // No wallet-size cutoff here. This branch used to require `walletUsd > 10`, which told a $3.93 wallet "No yield
+  // opportunities available" beside two HODLMM pools at 377% and 298% APY in `options`.
+  } else if (bestOpt && bestOpt.apy_pct > 0 && (a.walletUsd === null || a.walletUsd > 0)) {
+    // The option's OWN daily figure, not one recomputed from the whole wallet: the two once named the same pool at
+    // $0.0831 and $0.0119 a day, and a reader takes "missed" as what deploying would give them.
+    opportunityCost = move.dailyUsd;
+    recommendation = `${verdictLine(bestOpt, opportunityCost)}${ratesNote}`;
+  }
+
+  if (!a.balancesAvailable) {
+    const positionNote = a.outOfRange.length > 0
+      ? ` Your deployed positions did read: ${a.outOfRange.length} HODLMM position(s) OUT OF RANGE (${a.outOfRange.join(", ")}).`
+      : "";
+    recommendation = `Could not read your wallet balances this run, so what you hold is UNKNOWN, not zero. Nothing in this report states how much you have. Did not respond: ${a.unavailable.join(", ")}. Run the scan again.${positionNote}`;
+    idleCapital = null;
+    opportunityCost = null;
+  } else if (a.unavailable.length > 0 || a.unpriced.length > 0) {
+    // Amounts are real here, only some dollar figures are missing, so the recommendation stands. The idle figure is
+    // already null if a coin in it has no price.
+    const notes = [
+      a.unavailable.length > 0 ? `${a.unavailable.join(", ")} did not respond.` : "",
+      a.unpriced.length > 0 ? `No checked price, so not valued: ${a.unpriced.join("; ")}.` : "",
+    ].filter(Boolean).join(" ");
+    recommendation = `${recommendation} Dollar values are incomplete: ${notes}`;
+  }
+  return { recommendation, idle_capital_usd: idleCapital, opportunity_cost_daily_usd: opportunityCost };
+}
+
 // -- Scout: Zest --------------------------------------------------------------
 /**
  * "degraded" whenever a read that changes a number a person acts on did not
- * return: the balances, either price, the Zest position, Zest's rate, or a
- * HODLMM pool's position. The
- * source count stays as a weaker extra condition.
+ * return: the balances, the Zest position, Zest's rate, a HODLMM pool's
+ * position, Granite, or Hermetica's rate when sUSDh is held. The source count
+ * stays as a weaker extra condition. A coin with no checked price is not one of
+ * these: only its dollar figures are null, and they say so.
  */
 export function scanStatus(r: {
-  balancesAvailable: boolean; priceSbtcAvailable: boolean; priceStxAvailable: boolean;
-  zest: ZestPosition; sourceCount: number; hodlmm: HodlmmPositions;
+  balancesAvailable: boolean;
+  zest: ZestPosition; sourceCount: number; hodlmm: HodlmmPositions; granite?: GranitePosition;
+  /** sUSDh is held and Hermetica's rate, the only way to value it, did not come back. */
+  susdhRateUnread?: boolean;
 }): "ok" | "degraded" {
-  return (!r.balancesAvailable || !r.priceSbtcAvailable || !r.priceStxAvailable
+  return (!r.balancesAvailable || r.susdhRateUnread === true
     || r.zest.state === "unknown" || r.zest.supply_apy_pct === undefined || r.sourceCount < 4
-    || (r.hodlmm.unread ?? []).length > 0)
+    || (r.hodlmm.unread ?? []).length > 0 || r.granite?.state === "unknown")
     ? "degraded"
     : "ok";
 }
@@ -1410,7 +1698,6 @@ export async function scoutZest(
 
 // -- Zest V2 deposits a person signs ---------------------------------------------
 //
-// Later item 1 (smartx-app docs/PLAN-zest-writes.md, reviewed by Fable 2026-09-16).
 // A Zest deposit is `<market>.supply-collateral-add(ft, amount, min-shares, price-feeds)`,
 // where the market is the contract `v0-market-vault` accepts now (v0-8-market on
 // 2026-09-16, read with `get-impl`; see ZEST_REVIEWED_MARKETS). SmartX cannot supply a fresh Pyth price proof (Hermes needs a paid key
@@ -1614,81 +1901,198 @@ export function buildZestDeposit(wallet: string, amount: number, plan: ZestDepos
 }
 
 // -- Scout: Hermetica ---------------------------------------------------------
-async function scoutHermetica(wallet: string): Promise<{ position: HermeticaPosition; sources: string[] }> {
-  const sources: string[] = [];
-  try {
-    // Read exchange rate (USDh per sUSDh) and staking status
-    const [rateResult, enabledResult] = await Promise.all([
-      callReadOnly(HERMETICA_STAKING, "get-usdh-per-susdh", []),
-      // staking-v1-1 doesn't have an explicit "is-enabled" but stake will fail if paused
-      // We just read the rate as proof the contract is live
-      Promise.resolve({ okay: true }),
-    ]);
-    sources.push("hermetica-staking");
+/**
+ * Where the Hermetica yield is measured from: staking-v1-1's rate at stacks block 3569757 (burn time 1758050378,
+ * 16 September 2025), read shortly after the contract was funded. At deploy the rate reads 1.0 only through the
+ * contract's fallback for an empty reserve, so annualising from 1.0 counted the opening 18% as yield earned.
+ */
+const HERMETICA_RATE_START = { rate: 1.18431876, at: 1758050378 };
 
-    const RATE_SCALE = 1e8; // exchange rate precision: Hermetica usdh-base = (pow u10 u8)
-    let exchangeRate = 1.0;
-    if (rateResult.okay && rateResult.result) {
-      const raw = parseUint128Hex(rateResult.result);
-      exchangeRate = Number(raw) / RATE_SCALE;
-    }
+/** The wallet with STX locked in stacking taken out of STX: what can actually move. */
+export function withoutLockedStx(balances: WalletBalances, lockedMicro: bigint, stxPrice: number | null): WalletBalances {
+  if (lockedMicro <= 0n) return balances;
+  const total = BigInt(balances.stx.atomic);
+  const locked = lockedMicro > total ? total : lockedMicro;
+  if (locked === 0n) return balances;
+  const freeAmt = round(Number(total - locked) / 1e6, 6);
+  return { ...balances, stx: { amount: freeAmt, usd: valueUsd(freeAmt, stxPrice), atomic: (total - locked).toString() } };
+}
 
-    // Annualize APY from exchange rate drift using staking-v1-1 deployment date.
-    // staking-v1-1 deployed at burn block 914980 (Sept 16 2025). The exchange rate
-    // reflects cumulative yield since then: we must annualize, not report raw.
-    const STAKING_V1_1_DEPLOY_TS = 1758041467; // burn_block_time of deploy tx
-    const nowTs = Math.floor(Date.now() / 1000);
-    const daysSinceDeploy = Math.max(1, (nowTs - STAKING_V1_1_DEPLOY_TS) / 86400);
-    const apyEstimate = exchangeRate > 1.0
-      ? round((Math.pow(exchangeRate, 365 / daysSinceDeploy) - 1) * 100, 2)
-      : 0;
+/**
+ * What a scan says can move right now, for every deploy check: the same `withoutLockedStx` the idle figure is counted
+ * from, on the locked amount the balance read carried. STX locked in stacking cannot move until it unlocks, so a
+ * deposit sized from it fails on chain and the person pays the fee for nothing.
+ */
+export function movableBalances(scout: Pick<ScoutResult, "balances" | "prices">): WalletBalances {
+  const raw = scout.balances.stx?.locked_atomic;
+  const locked = typeof raw === "string" && /^[0-9]+$/.test(raw) ? BigInt(raw) : 0n;
+  return withoutLockedStx(scout.balances, locked, scout.prices.stx);
+}
 
-    // Check user's sUSDh balance from wallet scan (already read in hiroBalance)
-    // We just report the rate here; balance comes from the wallet scan
-    return {
-      position: {
-        has_position: false, // will be overridden if susdhSats > 0
-        detail: `Exchange rate: ${round(exchangeRate, 6)} USDh/sUSDh`,
-        susdh_balance: 0,
-        exchange_rate: round(exchangeRate, 6),
-        apy_estimate_pct: apyEstimate,
-        staking_enabled: enabledResult.okay,
-      },
-      sources,
-    };
-  } catch {
-    return {
-      position: { has_position: false, detail: "Hermetica read failed", susdh_balance: 0, exchange_rate: 1, apy_estimate_pct: 0, staking_enabled: false },
-      sources,
-    };
+/** How much STX the scan says is locked, said in STX, or "" when none is. For a refusal that names it. */
+function lockedStxNote(scout: Pick<ScoutResult, "balances">, token: string): string {
+  const raw = scout.balances.stx?.locked_atomic;
+  if (token.toLowerCase() !== "stx" || typeof raw !== "string" || !/^[0-9]+$/.test(raw) || BigInt(raw) === 0n) return "";
+  return ` Another ${said(raw, "stx")} is locked in stacking and cannot move until it unlocks.`;
+}
+
+/**
+ * The wallet check every deploy passes before anything is built: a request larger than what can move is refused,
+ * in the coin's units. Null when it fits. Reads `movableBalances`, so locked STX is never counted.
+ */
+export function walletBalanceRefusal(scout: Pick<ScoutResult, "balances" | "prices">, token: string, amount: number): string | null {
+  const balances = movableBalances(scout) as unknown as Record<string, TokenBalance | undefined>;
+  const held = balances[token.toLowerCase()];
+  if (!held) return null;
+  const walletUnits = atomicOf(held);
+  if (BigInt(amount) <= walletUnits) return null;
+  return `Insufficient ${coinName(token)} balance: you hold ${said(walletUnits, token)} and named ${said(amount, token)}.${lockedStxNote(scout, token)}`;
+}
+
+/** Coins that earn nothing while they sit in the wallet. sUSDh and stSTX are stakes in coin form, so never idle. */
+export const IDLE_COINS = ["sbtc", "stx", "usdcx", "usdh", "aeusdc", "zest", "leo"] as const;
+
+/**
+ * Dollars sitting unused in the wallet, from balances with locked STX already taken out. Null when one of these
+ * coins is held and has no price, since a sum without it would be too small.
+ */
+export function idleCapitalUsd(free: WalletBalances, priced: Record<(typeof IDLE_COINS)[number], boolean>): number | null {
+  let sum = 0;
+  for (const k of IDLE_COINS) {
+    if (free[k].atomic === "0") continue;
+    const usd = free[k].usd;
+    if (!priced[k] || usd === null) return null;
+    sum += usd;
   }
+  return round(sum, 2);
+}
+
+/**
+ * What a sUSDh balance is worth in dollars: Hermetica's rate in USDh times USDh's checked price. Null when either is
+ * missing, never a USDh taken at $1.
+ */
+export function susdhUsd(atomic: string, rate: number | null, usdhPrice: number | null): number | null {
+  // None of it is worth $0 whatever the rate, so an empty balance needs no read.
+  if (atomic === "0") return 0;
+  if (rate === null || !(rate > 0)) return null;
+  if (usdhPrice === null || !(usdhPrice > 0)) return null;
+  return round((Number(atomic) / 1e8) * rate * usdhPrice, 2);
+}
+
+/** The yield a year the rate has earned since the recorded start, or null when there is nothing to measure. */
+export function hermeticaApyPct(rate: number, nowTs: number): number | null {
+  const days = (nowTs - HERMETICA_RATE_START.at) / 86400;
+  if (!(rate > 0) || !(days > 0)) return null;
+  return round((Math.pow(rate / HERMETICA_RATE_START.rate, 365 / days) - 1) * 100, 2);
+}
+
+/** What a person is told about getting their USDh back: the wait Hermetica set for this wallet, as read. */
+export function hermeticaWaitText(seconds: number | null): string {
+  if (seconds === null) return "Unstaking waits a cooldown that could not be read this run (Hermetica allows up to 30 days, set per address).";
+  if (seconds === 0) return "Unstaking has no cooldown for this wallet, read from Hermetica.";
+  const days = seconds / 86400;
+  if (Number.isInteger(days)) return `Unstaking waits ${days} day${days === 1 ? "" : "s"} for this wallet, read from Hermetica.`;
+  const hours = Math.round(seconds / 360) / 10;
+  return `Unstaking waits ${hours} hour${hours === 1 ? "" : "s"} for this wallet, read from Hermetica.`;
+}
+
+export async function scoutHermetica(
+  wallet: string, read: ReadOnlyCall = callReadOnly, nowTs: number = Math.floor(Date.now() / 1000),
+): Promise<{ position: HermeticaPosition; sources: string[] }> {
+  const sources: string[] = [];
+  // Each read on its own, so a wait that could not be read does not take the rate with it.
+  const [rateRead, waitRead] = await Promise.allSettled([
+    readUint(read, HERMETICA_STAKING, "get-usdh-per-susdh"),
+    // This address's own wait if Hermetica set one, else the global one. Either can be up to 30 days.
+    readUint(read, HERMETICA_STATE, "get-custom-cooldown", [cvPrincipal(wallet)]),
+  ]);
+  const RATE_SCALE = 1e8; // Hermetica usdh-base = (pow u10 u8)
+  const rate = rateRead.status === "fulfilled" && rateRead.value > 0n ? Number(rateRead.value) / RATE_SCALE : null;
+  const cooldown = waitRead.status === "fulfilled" ? Number(waitRead.value) : null;
+  if (rate !== null) sources.push("hermetica-staking");
+  if (cooldown !== null) sources.push("hermetica-cooldown");
+  return {
+    position: {
+      has_position: false, // set from the wallet's sUSDh balance by the caller
+      detail: rate === null ? "Hermetica rate could not be read" : `Exchange rate: ${round(rate, 6)} USDh/sUSDh`,
+      susdh_balance: 0,
+      // In full: the rate has eight decimals, and sUSDh is valued from it.
+      exchange_rate: rate === null ? null : round(rate, 8),
+      apy_estimate_pct: rate === null ? null : hermeticaApyPct(rate, nowTs),
+      cooldown_seconds: cooldown,
+      // staking-v1-1 has no on/off read; a rate that reads is the proof the contract is live.
+      staking_enabled: rate !== null,
+    },
+    sources,
+  };
 }
 
 // -- Scout: Granite -----------------------------------------------------------
-async function scoutGranite(wallet: string): Promise<{ position: GranitePosition; sources: string[] }> {
+type ClarityReadResult = { okay: boolean; result?: string };
+
+/** A Granite account as its two reads describe it. `state` is "unknown" whenever either read is not clean. */
+export type GraniteAccount = { state: "held" | "none" | "unknown"; shares: bigint | undefined; loan: boolean | undefined; unread: string[] };
+
+/**
+ * A Granite account from its two reads: the supply is the LP token (`state-v1.get-balance`), the loan account is
+ * `state-v1.get-user-position`, which holds loans only. Only a clean answer counts: `(ok uN)` for the shares, and
+ * `none` or `(some {... debt-shares ...})` for the account. Anything else, an err or bytes that do not parse
+ * included, is a read that did not work, so the account is unknown and never "none".
+ *
+ * zbg-yield-scout keeps the same function word for word (skills are installed one directory at a time), and a test
+ * runs both skills on the same answers.
+ */
+export function graniteAccount(balance: ClarityReadResult, account: ClarityReadResult): GraniteAccount {
+  const parse = (h: string): ClarityValue | undefined => { try { return parseClarityHex(h); } catch { return undefined; } };
+  const parsedShares = balance.okay && typeof balance.result === "string" ? parse(balance.result) : undefined;
+  const shares = typeof parsedShares === "bigint" ? parsedShares : undefined;
+  const hex = account.okay && typeof account.result === "string" ? account.result.toLowerCase() : "";
+  const held = hex.startsWith("0x0a0c") ? parse(hex) : undefined;
+  const loan = hex === "0x09" ? false
+    : held && typeof held === "object" && !Array.isArray(held) && typeof (held as Record<string, ClarityValue>)["debt-shares"] === "bigint" ? true
+    : undefined;
+  const unread = [shares === undefined ? "the LP share balance" : "", loan === undefined ? "the loan account" : ""].filter(Boolean);
+  const state = unread.length > 0 ? "unknown" : (shares as bigint) > 0n || loan ? "held" : "none";
+  return { state, shares, loan, unread };
+}
+
+/** A body that did not parse as a record is an empty one, so a rate field is unread rather than the read throwing. */
+const asRecord = (v: ClarityValue | undefined): Record<string, ClarityValue> =>
+  v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, ClarityValue> : {};
+
+export async function scoutGranite(wallet: string, read: ReadOnlyCall = callReadOnly): Promise<{ position: GranitePosition; sources: string[] }> {
   const sources: string[] = [];
   const IR_SCALE = 1e12;
   try {
-    const [lpResult, debtResult, irResult, userPos] = await Promise.all([
-      callReadOnly(GRANITE_STATE, "get-lp-params", []),
-      callReadOnly(GRANITE_STATE, "get-debt-params", []),
-      callReadOnly(GRANITE_IR, "get-ir-params", []),
-      callReadOnly(GRANITE_STATE, "get-user-position", [cvPrincipal(wallet)]),
+    // Each read settles on its own: a rate that failed leaves the rate at 0 (no Granite option), never the position.
+    const settled = await Promise.allSettled([
+      read(GRANITE_STATE, "get-lp-params", []),
+      read(GRANITE_STATE, "get-debt-params", []),
+      read(GRANITE_IR, "get-ir-params", []),
+      read(GRANITE_STATE, "get-balance", [cvPrincipal(wallet)]),
+      read(GRANITE_STATE, "get-user-position", [cvPrincipal(wallet)]),
     ]);
+    const NOT_READ: ClarityReadResult = { okay: false };
+    const [lpResult, debtResult, irResult, balResult, userPos] = settled.map((r) =>
+      r.status === "fulfilled" && r.value && typeof r.value === "object" ? r.value : NOT_READ);
     sources.push("granite-on-chain");
 
     let supplyApy = 0, borrowApr = 0, utilization = 0;
+    // Whether the rate below rests on reads that came back whole. A 0 from reads that did not is not a rate.
+    let lpParsed = false, irParsed = false;
 
     if (lpResult.okay && lpResult.result && debtResult.okay && debtResult.result) {
-      const lp = parseClarityHex(lpResult.result) as Record<string, ClarityValue>;
-      const debt = parseClarityHex(debtResult.result) as Record<string, ClarityValue>;
+      const lp = asRecord(parseClarityHex(lpResult.result));
+      const debt = asRecord(parseClarityHex(debtResult.result));
+      lpParsed = typeof lp["total-assets"] === "bigint" && typeof debt["open-interest"] === "bigint";
       const totalAssets = typeof lp["total-assets"] === "bigint" ? lp["total-assets"] : 0n;
       const openInterest = typeof debt["open-interest"] === "bigint" ? debt["open-interest"] : 0n;
       if (totalAssets > 0n) utilization = Number((openInterest * 10000n) / totalAssets) / 100;
     }
 
     if (irResult.okay && irResult.result) {
-      const ir = parseClarityHex(irResult.result) as Record<string, ClarityValue>;
+      const ir = asRecord(parseClarityHex(irResult.result));
+      irParsed = ["base-ir", "ir-slope-1", "ir-slope-2", "utilization-kink"].every((k) => typeof ir[k] === "bigint");
       const baseIr = Number(typeof ir["base-ir"] === "bigint" ? ir["base-ir"] : 0n) / IR_SCALE;
       const slope1 = Number(typeof ir["ir-slope-1"] === "bigint" ? ir["ir-slope-1"] : 0n) / IR_SCALE;
       const slope2 = Number(typeof ir["ir-slope-2"] === "bigint" ? ir["ir-slope-2"] : 0n) / IR_SCALE;
@@ -1702,45 +2106,38 @@ async function scoutGranite(wallet: string): Promise<{ position: GranitePosition
       supplyApy = borrowApr * (utilization / 100);
     }
 
-    let hasPosition = false;
-    let lpShares = 0n;
-    if (userPos.okay && userPos.result) {
-      const parsed = parseClarityHex(userPos.result);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const shares = (parsed as Record<string, ClarityValue>)["shares"] ?? (parsed as Record<string, ClarityValue>)["lp-shares"];
-        if (typeof shares === "bigint" && shares > 0n) {
-          hasPosition = true;
-          lpShares = shares;
-        }
-      }
-    }
+    const { shares, loan, unread, state } = graniteAccount(balResult, userPos);
+    const supplied = typeof shares === "bigint" && shares > 0n;
+    // The SAME figure the withdraw card states for this position, in aeUSDC's decimals (Granite's LP token declares
+    // none of its own; `get-decimals` in state-v1 calls straight through to token-aeusdc). `lp_shares` stays RAW and
+    // must: the redeem passes it to the contract as the share count. This line is prose, that one is an argument.
+    const detail = state === "unknown"
+      ? `Could not read Granite (${unread.join(" and ")}), so a position there is not known either way`
+      : state === "none" ? "No supply or loan on Granite"
+      : [supplied ? `Active aeUSDC supply on Granite LP (${humanAmount(shares as bigint, TOKENS.aeusdc!.decimals)} LP shares)` : "",
+         loan ? "a Granite borrowing account stands (collateral posted, a loan perhaps owed)" : ""].filter(Boolean).join("; ");
 
     return {
       position: {
-        has_position: hasPosition,
-        // The SAME figure the withdraw card states for this position. It printed the
-        // raw count, "4936276 shares", while the redeem card says "4.936276 LP
-        // shares" about the identical holding: two numbers a million apart, and a
-        // person reading the scan and then the card could not tell which was real.
-        //
-        // Granite's LP token declares no decimals of its own; `get-decimals` in
-        // state-v1 is a contract-call straight through to token-aeusdc, so the count
-        // comes from the table's aeUSDC entry and cannot drift from the card.
-        //
-        // `lp_shares` below stays RAW and must: the redeem passes it to the contract
-        // as the share count. This line is prose, that one is an argument.
-        detail: hasPosition
-          ? `Active aeUSDC supply on Granite LP (${humanAmount(lpShares, TOKENS.aeusdc!.decimals)} LP shares)`
-          : "No aeUSDC supply on Granite LP",
+        has_position: state === "held",
+        state,
+        detail: detail.charAt(0).toUpperCase() + detail.slice(1),
         supply_apy_pct: round(supplyApy, 2), borrow_apr_pct: round(borrowApr, 2),
         utilization_pct: round(utilization, 2),
         accepted_token: "aeUSDC",
-        lp_shares: lpShares.toString(),
+        lp_shares: typeof shares === "bigint" ? shares.toString() : undefined,
+        loan: loan === true,
+        supply_rate_read: lpParsed && irParsed,
       }, sources,
     };
   } catch {
-    return { position: { has_position: false, detail: "Granite read failed", supply_apy_pct: 0, borrow_apr_pct: 0, utilization_pct: 0, accepted_token: "aeUSDC" }, sources };
+    return { position: { has_position: false, state: "unknown", detail: "Could not read Granite, so a position there is not known either way", supply_apy_pct: 0, borrow_apr_pct: 0, utilization_pct: 0, accepted_token: "aeUSDC" }, sources };
   }
+}
+
+/** The report's Granite row: what was read, said as read. "Idle" only when both reads came back empty. */
+export function graniteRow(g: GranitePosition): string {
+  return `| Granite    | ${g.state === "unknown" ? "**UNKNOWN**" : g.has_position ? "**ACTIVE**" : "Idle"} | ${g.detail} (accepts: ${g.accepted_token}) |`;
 }
 
 // -- Scout: HODLMM ------------------------------------------------------------
@@ -1807,13 +2204,25 @@ export async function readHodlmmHoldings(
 }
 
 /**
- * Price each position's holdings from prices that were actually read. Stablecoins are passed
- * in at $1 by both callers, the same way both skills price wallet balances.
+ * Price each position's holdings from checked prices only. The dollar coins are checked like
+ * any other coin, never taken at $1, the same way both skills price wallet balances.
  *
  * A side holding nothing needs no price. A side holding something with no price read leaves
  * the value null: a guessed price would put a confident wrong figure in front of the person,
  * which is how the old pool-share estimate came to say $58 for a $7.60 position.
  */
+/**
+ * The price of each coin a HODLMM pool can hold: its checked price, as the wallet's coins are valued. aeUSDC has a
+ * single source (Bitflow does not list it), so a pool holding it is not valued, never pegged at $1.
+ */
+export function hodlmmValuePrices(checked: CheckedPrices): Record<string, number | null> {
+  const usd = checked.usd;
+  return {
+    sbtc: usd.sbtc, stx: usd.stx, usdcx: usd.usdcx, aeusdc: null, usdh: usd.usdh,
+    ststx: usd.ststx, zest: usd.zest, leo: usd.leo,
+  };
+}
+
 export function priceHodlmmHoldings(positions: HodlmmPositions, prices: Record<string, number | null>): HodlmmPositions {
   return {
     ...positions,
@@ -1973,7 +2382,7 @@ export function markOptionGates(slippage: GateStatus, volume: GateStatus): "pass
  * A reader takes "missed" as what deploying would give them.
  */
 export function bestMove(options: YieldOption[]): {
-  best: YieldOption | undefined; needsSwap: boolean; dailyUsd: number;
+  best: YieldOption | undefined; needsSwap: boolean; dailyUsd: number | null;
 } {
   // An option earning nothing is not an opportunity, and skipping it here rather
   // than after the choice is the difference between a headline and silence.
@@ -1985,7 +2394,7 @@ export function bestMove(options: YieldOption[]): {
   const live = options.filter(o => o.apy_pct > 0);
   const deployNow = live.find(o => o.tier === "deploy_now");
   const best = deployNow ?? live.find(o => o.tier === "swap_first");
-  return { best, needsSwap: !deployNow && !!best, dailyUsd: best?.daily_usd ?? 0 };
+  return { best, needsSwap: !deployNow && !!best, dailyUsd: best ? best.daily_usd : 0 };
 }
 
 /**
@@ -2016,22 +2425,35 @@ export function swapTableNeedsPairNote(rows: YieldOption[]): boolean {
   return rows.some(o => o.sides !== "single");
 }
 
+/** A dollar cell: "unknown" for a figure this run could not price, never $0. */
+export function dollarsOrUnknown(v: number | null): string {
+  return v === null ? "unknown" : `$${v}`;
+}
+
+/** The yield to gas cell: bold when the entry fee is large next to a week of yield, "unknown" when unpriced. */
+export function ytgCell(o: YieldOption): string {
+  if (o.ytg_ratio === null || o.ytg_profitable === null) return "unknown";
+  return o.ytg_profitable ? `${o.ytg_ratio}x` : `**${o.ytg_ratio}x**`;
+}
+
 export function gateCellFor(o: YieldOption): string {
   if (o.gates === "passed") return "passed";
   if (o.gates === "failed") return "**FAILED**";
   return "not measured";
 }
 
-export function verdictLine(o: YieldOption, dailyUsd: number): string {
+export function verdictLine(o: YieldOption, dailyUsd: number | null): string {
   const head = `Best option: ${o.protocol} ${o.pool} (${o.token_needed}) at ${o.apy_pct}% APY`;
-  if (o.tier !== "swap_first") return `${head} (~$${dailyUsd}/day missed).`;
+  // No figure when a coin it is sized from has no price: the daily yield is unknown, never $0.
+  const about = dailyUsd === null ? "" : `, about $${dailyUsd}/day`;
+  if (o.tier !== "swap_first") return dailyUsd === null ? `${head} (daily yield unknown: a price did not come back).` : `${head} (~$${dailyUsd}/day missed).`;
   if (o.sides === "single") {
-    return `${head}, about $${dailyUsd}/day once you hold ${o.token_needed}. You do not hold it yet, so a swap comes first.`;
+    return `${head}${about} once you hold ${o.token_needed}. You do not hold it yet, so a swap comes first.`;
   }
   if (o.sides === "one") {
-    return `${head}, about $${dailyUsd}/day once both sides are in the pool. You hold one side, so swapping part of it comes first.`;
+    return `${head}${about} once both sides are in the pool. You hold one side, so swapping part of it comes first.`;
   }
-  return `${head}, about $${dailyUsd}/day once both sides are in the pool. You hold neither side, so swapping into both comes first.`;
+  return `${head}${about} once both sides are in the pool. You hold neither side, so swapping into both comes first.`;
 }
 
 /**
@@ -2046,7 +2468,8 @@ export function verdictLine(o: YieldOption, dailyUsd: number): string {
 export type OptionSides = "both" | "one" | "neither" | "single";
 
 export function sizeHodlmmOption(
-  xUsd: number, yUsd: number, totalUsd: number, xSymbol: string, ySymbol: string,
+  /** Dollar values. Null when a coin held has no price: the size is then null too, never one sized from $0. */
+  xUsd: number | null, yUsd: number | null, totalUsd: number | null, xSymbol: string, ySymbol: string,
   /**
    * How much of each side is actually held. Readiness is decided from these and
    * the position is SIZED from the dollar values, because the two answer different
@@ -2066,11 +2489,12 @@ export function sizeHodlmmOption(
    * catches it, and `tsc` is in the gate.
    */
   xAmount: number, yAmount: number,
-): { tier: YieldTier; capUsd: number; swapNote: string | null; sides: OptionSides } {
+): { tier: YieldTier; capUsd: number | null; swapNote: string | null; sides: OptionSides } {
   const hasX = xAmount > 0;
   const hasY = yAmount > 0;
 
   if (hasX && hasY) {
+    if (xUsd === null || yUsd === null) return { tier: "deploy_now", capUsd: null, swapNote: null, sides: "both" };
     // The smaller side bounds what can be paired, so `Math.max` described a
     // position the wallet cannot fund. The doubling assumes a roughly even split
     // by value across bins around the active one, which is a ranking figure and
@@ -2082,14 +2506,16 @@ export function sizeHodlmmOption(
     // the pair is worth about what is held.
     const held = hasX ? xSymbol : ySymbol;
     const needed = hasX ? ySymbol : xSymbol;
+    const heldUsd = hasX ? xUsd : yUsd;
     return {
       tier: "swap_first",
-      capUsd: Math.max(xUsd, yUsd),
+      capUsd: heldUsd === null ? null : Math.max(xUsd ?? 0, yUsd ?? 0),
       swapNote: `Swap part of your ${held} to ${needed} on Bitflow, then deposit both at the active bin`,
       sides: "one",
     };
   }
-  if (totalUsd > 0) {
+  // Null means something is held whose worth is unknown, which is still something to swap.
+  if (totalUsd === null || totalUsd > 0) {
     // Holding SOMETHING swappable is the question, not holding ten dollars of it.
     //
     // The full value, not half. Half was right under a one sided model, where only
@@ -2105,6 +2531,16 @@ export function sizeHodlmmOption(
     };
   }
   return { tier: "acquire_to_unlock", capUsd: 0, swapNote: null, sides: "neither" };
+}
+
+/** A day's yield on a dollar amount at an APY. Null when the amount has no price: never sized from $0. */
+export function dailyYieldUsd(capitalUsd: number | null, apyPct: number): number | null {
+  return capitalUsd === null ? null : round((capitalUsd * apyPct / 100) / 365, 4);
+}
+
+/** Thirty days of a daily figure, null with it. */
+function monthlyOf(daily: number | null): number | null {
+  return daily === null ? null : round(daily * 30, 2);
 }
 
 /**
@@ -2127,45 +2563,30 @@ export function zestYieldOptions(balances: WalletBalances, zest: ZestPosition): 
       others.push({ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Zest", pool: `${symbol} Supply (v2)`, token_needed: symbol, apy_pct: r.supply_apy_pct, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.03, swap_cost_note: null, note: `Need ${symbol}.`, ytg_ratio: 0, ytg_profitable: false });
       continue;
     }
-    const d = round((held.usd * r.supply_apy_pct / 100) / 365, 4);
-    others.push({ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Zest", pool: `${symbol} Supply (v2)`, token_needed: symbol, apy_pct: r.supply_apy_pct, daily_usd: d, monthly_usd: round(d * 30, 2), gas_to_enter_stx: 0.03, swap_cost_note: null, note: `Lending, ${round(r.utilization_pct, 1)}% utilization.`, ytg_ratio: 0, ytg_profitable: false });
+    const d = dailyYieldUsd(held.usd, r.supply_apy_pct);
+    others.push({ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Zest", pool: `${symbol} Supply (v2)`, token_needed: symbol, apy_pct: r.supply_apy_pct, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.03, swap_cost_note: null, note: `Lending, ${round(r.utilization_pct, 1)}% utilization.`, ytg_ratio: 0, ytg_profitable: false });
   }
   if (zest.supply_apy_pct === undefined || zest.utilization_pct === undefined) return others;
   const supplyApy = zest.supply_apy_pct;
   const utilPct = zest.utilization_pct;
   if (balances.sbtc.amount > 0) {
-    const d = round((balances.sbtc.usd * supplyApy / 100) / 365, 4);
-    return [{ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Zest", pool: "sBTC Supply (v2)", token_needed: "sBTC", apy_pct: supplyApy, daily_usd: d, monthly_usd: round(d * 30, 2), gas_to_enter_stx: 0.03, swap_cost_note: null, note: supplyApy > 0 ? `Lending, ${round(utilPct, 1)}% utilization.` : `0% utilization, APY rises when borrowers arrive.`, ytg_ratio: 0, ytg_profitable: false }, ...others];
+    const d = dailyYieldUsd(balances.sbtc.usd, supplyApy);
+    return [{ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Zest", pool: "sBTC Supply (v2)", token_needed: "sBTC", apy_pct: supplyApy, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.03, swap_cost_note: null, note: supplyApy > 0 ? `Lending, ${round(utilPct, 1)}% utilization.` : `0% utilization, APY rises when borrowers arrive.`, ytg_ratio: 0, ytg_profitable: false }, ...others];
   }
   return [{ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Zest", pool: "sBTC Supply (v2)", token_needed: "sBTC", apy_pct: supplyApy, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.03, swap_cost_note: null, note: `Need sBTC. Get via: Bitflow swap or sBTC bridge.`, ytg_ratio: 0, ytg_profitable: false }, ...others];
 }
 
-async function getYieldOptions(
-  balances: WalletBalances,
-  prices: { sbtc: number; stx: number; usdcx: number; usdh: number; aeusdc: number; ststx: number; zest: number; leo: number },
-  granite: GranitePosition,
-  hermetica: HermeticaPosition,
-  zest: ZestPosition,
-): Promise<{ options: YieldOption[]; sources: string[] }> {
-  const sources: string[] = [];
+/** The Hermetica staking options for this wallet, from the rate the scout read. */
+export function hermeticaYieldOptions(balances: WalletBalances, hermetica: HermeticaPosition): YieldOption[] {
   const options: YieldOption[] = [];
-
-  // Helper: compute daily USD from capital and APY
-  const dailyUsd = (capitalUsd: number, apyPct: number) => round((capitalUsd * apyPct / 100) / 365, 4);
-
-  // --- Tier 1: Deploy Now (user holds the token) ---
-
-  // Zest sBTC supply, from the rate the scout already read.
-  options.push(...zestYieldOptions(balances, zest));
-
-  // Hermetica USDh staking
-  if (hermetica.staking_enabled) {
-    const apyRaw = hermetica.apy_estimate_pct;
-    const apy = apyRaw > 0 ? apyRaw : 5.0; // estimated, no live exchange rate data
+  const dailyUsd = dailyYieldUsd;
+  const apy = hermetica.apy_estimate_pct;
+  // Offered only on a yield the rate actually earned. An unread rate used to be offered at a typed 5%.
+  if (hermetica.staking_enabled && apy !== null && apy > 0) {
+    const wait = hermeticaWaitText(hermetica.cooldown_seconds);
     if (balances.usdh.amount > 0) {
       const d = dailyUsd(balances.usdh.usd, apy);
-      const apyNote = apyRaw > 0 ? "" : " (estimated, no live rate data)";
-      options.push({ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: d, monthly_usd: round(d * 30, 2), gas_to_enter_stx: 0.02, swap_cost_note: null, note: `Stake USDh -> sUSDh. Rate: ${hermetica.exchange_rate} USDh/sUSDh. 7-day unstake cooldown.${apyNote}`, ytg_ratio: 0, ytg_profitable: false });
+      options.push({ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.02, swap_cost_note: null, note: `Stake USDh -> sUSDh. Rate: ${hermetica.exchange_rate} USDh/sUSDh. ${wait}`, ytg_ratio: 0, ytg_profitable: false });
     } else if (balances.usdcx.amount > 0) {
       // Swap path available: USDCx is the only coin with a single pool route to USDh
       // (the USDh/USDCx pool). An sBTC holder used to be told to swap sBTC to USDh, a
@@ -2173,29 +2594,77 @@ async function getYieldOptions(
       const swapFrom = "USDCx";
       const cap = balances.usdcx.usd;
       const d = dailyUsd(cap, apy);
-      options.push({ sides: "single" as OptionSides, tier: "swap_first", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: d, monthly_usd: round(d * 30, 2), gas_to_enter_stx: 0.1, swap_cost_note: `Swap ${swapFrom} -> USDh on Bitflow (~0.1-0.3% fee + gas)`, note: `Then stake USDh -> sUSDh. 7-day unstake cooldown.`, ytg_ratio: 0, ytg_profitable: false });
+      options.push({ sides: "single" as OptionSides, tier: "swap_first", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.1, swap_cost_note: `Swap ${swapFrom} -> USDh on Bitflow (~0.1-0.3% fee + gas)`, note: `Then stake USDh -> sUSDh. ${wait}`, ytg_ratio: 0, ytg_profitable: false });
     } else {
-      options.push({ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.02, swap_cost_note: null, note: `Need USDh. Get via: a Bitflow swap from USDCx (the one pool that holds USDh), or acquire USDh directly.`, ytg_ratio: 0, ytg_profitable: false });
+      options.push({ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.02, swap_cost_note: null, note: `Need USDh. Get via: a Bitflow swap from USDCx (the one pool that holds USDh), or acquire USDh directly. ${wait}`, ytg_ratio: 0, ytg_profitable: false });
     }
   }
+  return options;
+}
+
+/**
+ * The yield to gas ratio on every option: seven days of yield over the gas to enter, profitable above 3x. Null on
+ * both sides of it when the STX price or the option's own daily yield did not come back, since a ratio against a gas
+ * cost of $0 reads as free to enter.
+ */
+export function applyYtg(options: YieldOption[], stxPriceUsd: number | null): void {
+  for (const opt of options) {
+    if (stxPriceUsd === null || opt.daily_usd === null) {
+      opt.ytg_ratio = null;
+      opt.ytg_profitable = null;
+      continue;
+    }
+    const gasUsd = opt.gas_to_enter_stx * stxPriceUsd;
+    const yield7d = opt.daily_usd * 7;
+    opt.ytg_ratio = gasUsd > 0 ? round(yield7d / gasUsd, 2) : 0;
+    opt.ytg_profitable = yield7d > gasUsd * 3;
+  }
+}
+
+export async function getYieldOptions(
+  balances: WalletBalances,
+  prices: ScanPrices,
+  granite: GranitePosition,
+  hermetica: HermeticaPosition,
+  zest: ZestPosition,
+): Promise<{ options: YieldOption[]; sources: string[]; ratesUnread: string[] }> {
+  const sources: string[] = [];
+  const options: YieldOption[] = [];
+  // A rate that could not be read leaves its option out. It is named, so nothing reads "no option" as "nothing pays".
+  const ratesUnread: string[] = [];
+  if (zest.supply_apy_pct === undefined) ratesUnread.push("Zest sBTC rate");
+  if (hermetica.staking_enabled && hermetica.apy_estimate_pct === null) ratesUnread.push("Hermetica staking yield");
+  if (granite.supply_rate_read !== true) ratesUnread.push("Granite supply rate");
+
+  const dailyUsd = dailyYieldUsd;
+
+  // --- Tier 1: Deploy Now (user holds the token) ---
+
+  // Zest sBTC supply, from the rate the scout already read.
+  options.push(...zestYieldOptions(balances, zest));
+
+  // Hermetica USDh staking
+  options.push(...hermeticaYieldOptions(balances, hermetica));
 
   // Granite aeUSDC LP deposit
   if (granite.supply_apy_pct && granite.supply_apy_pct > 0) {
     if (balances.aeusdc.amount > 0) {
       const d = dailyUsd(balances.aeusdc.usd, granite.supply_apy_pct);
-      options.push({ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Granite", pool: "aeUSDC Lending LP", token_needed: "aeUSDC", apy_pct: granite.supply_apy_pct, daily_usd: d, monthly_usd: round(d * 30, 2), gas_to_enter_stx: 0.05, swap_cost_note: null, note: `Lending, ${granite.utilization_pct}% util, ${granite.borrow_apr_pct}% borrow APR.`, ytg_ratio: 0, ytg_profitable: false });
+      options.push({ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Granite", pool: "aeUSDC Lending LP", token_needed: "aeUSDC", apy_pct: granite.supply_apy_pct, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.05, swap_cost_note: null, note: `Lending, ${granite.utilization_pct}% util, ${granite.borrow_apr_pct}% borrow APR.`, ytg_ratio: 0, ytg_profitable: false });
     } else if (balances.usdcx.amount > 0) {
       const d = dailyUsd(balances.usdcx.usd, granite.supply_apy_pct);
-      options.push({ sides: "single" as OptionSides, tier: "swap_first", protocol: "Granite", pool: "aeUSDC Lending LP", token_needed: "aeUSDC", apy_pct: granite.supply_apy_pct, daily_usd: d, monthly_usd: round(d * 30, 2), gas_to_enter_stx: 0.1, swap_cost_note: "Swap USDCx -> aeUSDC on Bitflow (~0.01% fee, stablecoin pair)", note: `Then deposit aeUSDC to Granite LP.`, ytg_ratio: 0, ytg_profitable: false });
+      options.push({ sides: "single" as OptionSides, tier: "swap_first", protocol: "Granite", pool: "aeUSDC Lending LP", token_needed: "aeUSDC", apy_pct: granite.supply_apy_pct, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.1, swap_cost_note: "Swap USDCx -> aeUSDC on Bitflow (~0.01% fee, stablecoin pair)", note: `Then deposit aeUSDC to Granite LP.`, ytg_ratio: 0, ytg_profitable: false });
     } else {
       options.push({ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Granite", pool: "aeUSDC Lending LP", token_needed: "aeUSDC", apy_pct: granite.supply_apy_pct, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.05, swap_cost_note: null, note: `Need aeUSDC. Get via: Bitflow swap or bridge from Ethereum USDC.`, ytg_ratio: 0, ytg_profitable: false });
     }
   }
 
   // HODLMM pools
+  let poolRatesRead = false;
   try {
     const pools = await fetchBitflowPools();
     if (pools.length > 0) {
+      poolRatesRead = true;
       sources.push("bitflow-hodlmm-apr");
       for (const bp of pools) {
         if (bp.apr24h <= 0 || !poolIsLive(bp)) continue;
@@ -2210,9 +2679,8 @@ async function getYieldOptions(
         const bx = (balances as unknown as Record<string, TokenBalance>)[def.tokenX];
         const by = (balances as unknown as Record<string, TokenBalance>)[def.tokenY];
         const sized = sizeHodlmmOption(
-          bx?.usd ?? 0, by?.usd ?? 0,
-          balances.sbtc.usd + balances.stx.usd + balances.usdcx.usd + balances.usdh.usd + balances.aeusdc.usd
-            + balances.ststx.usd + balances.zest.usd + balances.leo.usd,
+          bx ? bx.usd : 0, by ? by.usd : 0,
+          sumUsd(balances, ["sbtc", "stx", "usdcx", "usdh", "aeusdc", "ststx", "zest", "leo"]),
           tokenXMeta.symbol, tokenYMeta.symbol,
           bx?.amount ?? 0, by?.amount ?? 0,
         );
@@ -2233,7 +2701,7 @@ async function getYieldOptions(
           // cased, so a caller staging both sides reads them rather than
           // splitting a display string.
           token_x: def.tokenX, token_y: def.tokenY,
-          apy_pct: round(bp.apr24h, 2), daily_usd: d, monthly_usd: round(d * 30, 2),
+          apy_pct: round(bp.apr24h, 2), daily_usd: d, monthly_usd: monthlyOf(d),
           gas_to_enter_stx: 0.05, swap_cost_note: swapNote,
           enterable: clearsVolumeFloor(bp.volumeUsd1d),
           ...(typeof bp.volumeUsd1d === "number" && Number.isFinite(bp.volumeUsd1d) ? { volume_24h_usd: Math.round(bp.volumeUsd1d) } : {}),
@@ -2244,16 +2712,10 @@ async function getYieldOptions(
         });
       }
     }
-  } catch { /* unavailable */ }
+  } catch { /* named below */ }
+  if (!poolRatesRead) ratesUnread.push("HODLMM pool rates");
 
-  // YTG (Yield-to-Gas) profit gate: 7d projected yield must exceed 3x gas cost
-  const stxPriceUsd = prices.stx;
-  for (const opt of options) {
-    const gasUsd = opt.gas_to_enter_stx * stxPriceUsd;
-    const yield7d = opt.daily_usd * 7;
-    opt.ytg_ratio = gasUsd > 0 ? round(yield7d / gasUsd, 2) : 0;
-    opt.ytg_profitable = yield7d > gasUsd * 3;
-  }
+  applyYtg(options, prices.stx);
 
   // Sort: deploy_now first, then swap_first, then acquire_to_unlock; within each tier by APY desc
   const tierOrder: Record<YieldTier, number> = { deploy_now: 0, swap_first: 1, acquire_to_unlock: 2 };
@@ -2262,39 +2724,99 @@ async function getYieldOptions(
     return td !== 0 ? td : b.apy_pct - a.apy_pct;
   });
 
-  return { options, sources };
+  return { options, sources, ratesUnread };
 }
 
 // -- Break prices -------------------------------------------------------------
-async function getBreakPrices(hodlmm: HodlmmPositions, sbtcPrice: number): Promise<{ breakPrices: BreakPrices; sources: string[] }> {
-  const sources: string[] = [];
-  let rangeLow: number | null = null, rangeHigh: number | null = null;
-  const sbtcPool = hodlmm.pools.find(p => p.name.includes("sBTC") && p.user_bins);
-  if (sbtcPool?.user_bins) {
-    try {
-      const poolContract = HODLMM_POOLS.find(p => p.id === sbtcPool.pool_id)?.contract;
-      if (poolContract) {
-        const pd = await callReadOnly(poolContract, "get-pool", []);
-        if (pd.okay && pd.result) {
-          const pp = parseClarityHex(pd.result) as Record<string, ClarityValue>;
-          const initPrice = typeof pp["initial-price"] === "bigint" ? pp["initial-price"] : 0n;
-          const binStep = typeof pp["bin-step"] === "bigint" ? pp["bin-step"] : 0n;
-          if (initPrice > 0n && binStep > 0n) {
-            const lowS = sbtcPool.user_bins.min - 500;
-            const highS = sbtcPool.user_bins.max - 500;
-            const toInt128 = (v: number) => `0x00${BigInt(v >= 0 ? v : (1n << 128n) + BigInt(v)).toString(16).padStart(32, "0")}`;
-            const [lr, hr] = await Promise.all([
-              callReadOnly(DLMM_CORE, "get-bin-price", [cvUint(initPrice), cvUint(binStep), toInt128(lowS)]),
-              callReadOnly(DLMM_CORE, "get-bin-price", [cvUint(initPrice), cvUint(binStep), toInt128(highS)]),
-            ]);
-            if (lr.okay && lr.result) { rangeLow = round(Number(parseUint128Hex(lr.result)) / BIN_PRICE_SCALE, 2); sources.push("hodlmm-bin-price-low"); }
-            if (hr.okay && hr.result) { rangeHigh = round(Number(parseUint128Hex(hr.result)) / BIN_PRICE_SCALE, 2); sources.push("hodlmm-bin-price-high"); }
-          }
-        }
-      }
-    } catch { /* skip */ }
+/** Coins worth a dollar, so a bin priced in one of them is priced in dollars. */
+const DOLLAR_COINS = new Set(["usdcx", "aeusdc", "usdh"]);
+
+/**
+ * The first held pool whose bins price sBTC in dollars: sBTC as X against a dollar coin as Y, known by the pool's id,
+ * never its name. Picking by a name containing "sBTC" also took STX/sBTC, whose bins price STX in sBTC, and showed
+ * its holders an sBTC break price of a few cents. The same rule as zbg-yield-scout's, kept as a copy because each
+ * skill is installed on its own.
+ */
+export function sbtcDollarPool(pools: HodlmmUserPool[]): { held: HodlmmUserPool; def: PoolDef } | null {
+  for (const held of pools) {
+    const def = HODLMM_POOLS.find(d => d.id === held.pool_id);
+    if (def && def.tokenX === "sbtc" && DOLLAR_COINS.has(def.tokenY) && held.user_bins) return { held, def };
   }
-  return { breakPrices: { hodlmm_range_exit_low_usd: rangeLow, hodlmm_range_exit_high_usd: rangeHigh, current_sbtc_price_usd: sbtcPrice }, sources };
+  return null;
+}
+
+/** A bin's price in dollars: the contract's Y per X at 1e8 scale, put in whole coins with this pool's own decimals. */
+export function binPriceUsd(def: Pick<PoolDef, "tokenX" | "tokenY">, raw: bigint): number | null {
+  const dx = TOKENS[def.tokenX]?.decimals;
+  const dy = TOKENS[def.tokenY]?.decimals;
+  if (dx === undefined || dy === undefined || !DOLLAR_COINS.has(def.tokenY)) return null;
+  return round((Number(raw) / 1e8) * 10 ** (dx - dy), 2);
+}
+
+/**
+ * A bin price from a `get-bin-price` answer: exactly `(ok uN)` with N above zero, or null with what came back instead.
+ * The reader before this took the first uint it could find and read anything else as 0, so an error became a $0 exit.
+ * zbg-yield-scout keeps the same function word for word.
+ */
+export function binPriceRead(r: ClarityReadResult | null | undefined): { raw: bigint; why: null } | { raw: null; why: string } {
+  if (!r || !r.okay) return { raw: null, why: "the call did not succeed" };
+  if (typeof r.result !== "string") return { raw: null, why: "the call returned nothing" };
+  const hex = r.result.toLowerCase();
+  if (hex.startsWith("0x08")) return { raw: null, why: "the chain answered with an error, not a price" };
+  if (!/^0x0701[0-9a-f]{32}$/.test(hex)) return { raw: null, why: "the answer was not a price this skill can read" };
+  const raw = BigInt("0x" + hex.slice(6));
+  return raw > 0n ? { raw, why: null } : { raw: null, why: "the chain gave a price of zero" };
+}
+
+export async function getBreakPrices(
+  hodlmm: HodlmmPositions, sbtcPrice: number | null, read: ReadOnlyCall = callReadOnly,
+): Promise<{ breakPrices: BreakPrices; sources: string[] }> {
+  const sources: string[] = [];
+  let rangeLow: number | null = null, rangeHigh: number | null = null, rangePool: string | null = null;
+  // Each exit is read on its own: an answer that is not a price leaves that exit null with the reason, never $0, and
+  // counts no source.
+  let rangeUnread: string | null = null;
+  const chosen = sbtcDollarPool(hodlmm.pools);
+  const sbtcPool = chosen?.held;
+  if (chosen && sbtcPool?.user_bins) {
+    const name = chosen.def.name;
+    rangePool = name;
+    const settingsUnread = `the exits of ${name}: the pool's own price settings could not be read`;
+    try {
+      const pd = await read(chosen.def.contract, "get-pool", []);
+      const pp = pd.okay && pd.result ? parseClarityHex(pd.result) as Record<string, ClarityValue> : {};
+      const initPrice = typeof pp["initial-price"] === "bigint" ? pp["initial-price"] : 0n;
+      const binStep = typeof pp["bin-step"] === "bigint" ? pp["bin-step"] : 0n;
+      if (initPrice > 0n && binStep > 0n) {
+        const toInt128 = (v: number) => `0x00${BigInt(v >= 0 ? v : (1n << 128n) + BigInt(v)).toString(16).padStart(32, "0")}`;
+        const [lowSettled, highSettled] = await Promise.allSettled([
+          read(DLMM_CORE, "get-bin-price", [cvUint(initPrice), cvUint(binStep), toInt128(sbtcPool.user_bins.min - 500)]),
+          read(DLMM_CORE, "get-bin-price", [cvUint(initPrice), cvUint(binStep), toInt128(sbtcPool.user_bins.max - 500)]),
+        ]);
+        const side = (r: PromiseSettledResult<ClarityReadResult>) =>
+          r.status === "fulfilled" ? binPriceRead(r.value) : { raw: null, why: "the call failed" };
+        const low = side(lowSettled), high = side(highSettled);
+        if (low.raw !== null) {
+          rangeLow = binPriceUsd(chosen.def, low.raw);
+          if (rangeLow !== null) sources.push("hodlmm-bin-price-low");
+        }
+        if (high.raw !== null) {
+          rangeHigh = binPriceUsd(chosen.def, high.raw);
+          if (rangeHigh !== null) sources.push("hodlmm-bin-price-high");
+        }
+        const missing = [
+          low.why === null ? "" : `the low exit of ${name}: ${low.why}`,
+          high.why === null ? "" : `the high exit of ${name}: ${high.why}`,
+        ].filter(Boolean);
+        if (missing.length > 0) rangeUnread = missing.join("; ");
+      } else {
+        rangeUnread = settingsUnread;
+      }
+    } catch {
+      rangeUnread = settingsUnread;
+    }
+  }
+  return { breakPrices: { hodlmm_range_exit_low_usd: rangeLow, hodlmm_range_exit_high_usd: rangeHigh, hodlmm_range_exit_pool: rangePool, hodlmm_range_exit_unread: rangeUnread, current_sbtc_price_usd: sbtcPrice }, sources };
 }
 
 // =============================================================================
@@ -2524,9 +3046,14 @@ export async function checkGuardian(
     pool_id: targetPoolId, pool_name: poolName, source: why,
   });
 
-  // 1. Price source gate
-  const pricesOk = scout.prices.sbtc > 0 && scout.prices.stx > 0;
-  if (!pricesOk) refusals.push("Price data unavailable: cannot calculate USD values safely");
+  // 1. Prices. Reported, never a refusal: a missing price nulls the dollar figures that need it. A swap's minimum
+  // takes a dollar coin with no checked price at $1 and says so. It used to refuse every write, which would refuse a
+  // withdrawal whenever a price feed was throttled.
+  const pricesOk = (scout.prices.sbtc ?? 0) > 0 && (scout.prices.stx ?? 0) > 0;
+  const pricesMissing = [(scout.prices.sbtc ?? 0) > 0 ? "" : "sBTC", (scout.prices.stx ?? 0) > 0 ? "" : "STX"].filter(Boolean);
+  const pricesDetail = pricesOk
+    ? "sBTC and STX prices checked: two live sources agree"
+    : `No checked price for ${pricesMissing.join(" or ")} this run, so the dollar figures that need it are left blank. Nothing is refused for this alone.`;
 
   const guardianPools = targetPoolId
     ? await reads.fetchPools()
@@ -2647,7 +3174,7 @@ export async function checkGuardian(
     can_proceed: refusals.length === 0, refusals,
     slippage, volume, gas,
     cooldown: { ok: cooldownOk, remaining_hours: cooldownRemaining },
-    prices: { ok: pricesOk, detail: pricesOk ? "all prices live" : "missing price data" },
+    prices: { ok: pricesOk, detail: pricesDetail },
   };
 }
 
@@ -2678,10 +3205,11 @@ interface DlmmSwapRoute {
 }
 
 function getDlmmSwapRoute(tokenIn: string, tokenOut: string): DlmmSwapRoute | null {
-  // A route is ONE pool that holds both coins (the owner's single path rule). These two
-  // pools hold USDCx, not STX: accepting "stx" here built a swap whose condition spends
-  // USDCx while the person named STX and the balance check read STX (BUILD-ORDER stage 5,
-  // item 21). With no route, the deposit is refused as a build of only notes.
+  // A route is ONE pool that holds both coins. These pools hold USDCx, not STX: accepting
+  // "stx" here built a swap whose condition spends USDCx while the person named STX and the
+  // balance check read STX. With no route, the deposit is refused as a build of only notes.
+  // The sBTC route below is called by no deposit today: every swap first deposit starts
+  // from USDCx.
   // USDCx → aeUSDC (pool: aeUSDC/USDCx, selling Y for X)
   if (tokenIn === "usdcx" && tokenOut === "aeusdc") {
     return {
@@ -3177,24 +3705,64 @@ export function poolGateScope(command: string, opts: Record<string, string>): st
   return null;
 }
 
-// Estimate expected swap output in output-token atomic units, given input amount + scout prices.
-// Used by callers of buildDlmmSwapInstruction to derive the min-received guard correctly.
-function expectedSwapOutput(
+/**
+ * The dollar coins a swap floor may take at $1 when they have no checked price, saying so. sUSDh is not one: it is a
+ * stake worth Hermetica's rate in USDh.
+ */
+const FLOOR_DOLLAR_COINS = new Set(["usdcx", "usdh", "aeusdc"]);
+
+/**
+ * Expected swap output in output-token atomic units, for the min-received guard of buildDlmmSwapInstruction. Each leg
+ * is taken at its checked price, so the floor follows what the coins are worth today. A dollar coin with no checked
+ * price is taken at $1 and named in `assumed`, and the swap says so; any other leg with none gives 0 units, and the
+ * caller refuses the swap rather than build a floor from a guess.
+ */
+export function expectedSwapOutput(
   inputAmount: number,
   inputSymbol: string,
   outputSymbol: string,
-  prices: { sbtc: number; stx: number; usdcx: number; usdh: number; aeusdc: number },
-): number {
+  prices: ScanPrices,
+): { units: number; assumed: string[] } {
   const inputMeta = TOKENS[inputSymbol];
   const outputMeta = TOKENS[outputSymbol];
-  if (!inputMeta || !outputMeta) return 0;
-  const priceMap = prices as Record<string, number>;
-  const inputPrice = priceMap[inputSymbol] ?? (["usdcx","usdh","aeusdc","susdh"].includes(inputSymbol) ? 1 : 0);
-  const outputPrice = priceMap[outputSymbol] ?? (["usdcx","usdh","aeusdc","susdh"].includes(outputSymbol) ? 1 : 0);
-  if (inputPrice <= 0 || outputPrice <= 0) return 0;
+  if (!inputMeta || !outputMeta) return { units: 0, assumed: [] };
+  const priceMap = prices as unknown as Record<string, number | null | undefined>;
+  const assumed: string[] = [];
+  const legPrice = (symbol: string): number => {
+    const p = priceMap[symbol];
+    if (typeof p === "number" && Number.isFinite(p) && p > 0) return p;
+    if (!FLOOR_DOLLAR_COINS.has(symbol)) return 0;
+    assumed.push(symbol);
+    return 1;
+  };
+  const inputPrice = legPrice(inputSymbol);
+  const outputPrice = legPrice(outputSymbol);
+  if (inputPrice <= 0 || outputPrice <= 0) return { units: 0, assumed: [] };
   const inputUsd = (inputAmount / Math.pow(10, inputMeta.decimals)) * inputPrice;
   const expectedOutUnits = inputUsd / outputPrice;
-  return Math.floor(expectedOutUnits * Math.pow(10, outputMeta.decimals));
+  return { units: Math.floor(expectedOutUnits * Math.pow(10, outputMeta.decimals)), assumed };
+}
+
+/**
+ * Why no swap is built when its minimum comes to nothing: a leg with no checked price that is not a dollar coin, or
+ * an amount too small to set a minimum at all. Never the first when every leg has a price.
+ */
+export function swapFloorRefusal(inputSymbol: string, outputSymbol: string, prices: ScanPrices): string {
+  const priceMap = prices as unknown as Record<string, number | null | undefined>;
+  const priced = (symbol: string): boolean => {
+    const p = priceMap[symbol];
+    return (typeof p === "number" && Number.isFinite(p) && p > 0) || FLOOR_DOLLAR_COINS.has(symbol);
+  };
+  const unpriced = [inputSymbol, outputSymbol].filter((symbol) => !priced(symbol));
+  const head = `Cannot swap ${coinName(inputSymbol)} → ${coinName(outputSymbol)}:`;
+  if (unpriced.length === 0) return `${head} this amount is too small to set a minimum received. Deposit more.`;
+  return `${head} ${unpriced.map(coinName).join(" and ")} ${unpriced.length === 1 ? "has" : "have"} no checked price this run (two live sources must agree), so the minimum received cannot be set. Try again later.`;
+}
+
+/** What a swap's minimum says when it rests on a dollar coin taken at $1: the person and MB both read it. */
+export function floorAssumptionNote(assumed: string[]): string {
+  if (assumed.length === 0) return "";
+  return ` The minimum received assumes ${assumed.map(coinName).join(" and ")} at $1: there is no checked price for ${assumed.length === 1 ? "it" : "them"} this run.`;
 }
 
 // Build a call_contract instruction for a Bitflow DLMM swap.
@@ -3457,15 +4025,17 @@ export function buildDeployInstructions(
           instructions.push({ tool: "info", params: {}, description: `No DLMM swap route from ${token} to USDh. Acquire USDh manually.` });
           break;
         }
-        const expectedUsdh = expectedSwapOutput(amount, token, "usdh", scout.prices);
-        if (expectedUsdh <= 0) {
-          instructions.push({ tool: "info", params: {}, description: `Cannot swap ${token} → USDh: price feed unavailable to size min-received guard. Re-run after prices recover.` });
+        const usdhOut = expectedSwapOutput(amount, token, "usdh", scout.prices);
+        if (usdhOut.units <= 0) {
+          instructions.push({ tool: "info", params: {}, description: swapFloorRefusal(token, "usdh", scout.prices) });
           break;
         }
-        instructions.push(buildDlmmSwapInstruction(swapRoute, wallet, amount, expectedUsdh));
+        const usdhSwap = buildDlmmSwapInstruction(swapRoute, wallet, amount, usdhOut.units);
+        usdhSwap.description += floorAssumptionNote(usdhOut.assumed);
+        instructions.push(usdhSwap);
         // Step 2 amount depends on Step 1 swap output: use expected output as estimate
         // Agent must read swap tx result and substitute actual received amount before executing
-        const hermeticaEstimate = String(expectedUsdh);
+        const hermeticaEstimate = String(usdhOut.units);
         instructions.push({
           tool: "call_contract",
           params: {
@@ -3525,15 +4095,17 @@ export function buildDeployInstructions(
           instructions.push({ tool: "info", params: {}, description: `No DLMM swap route from ${token} to aeUSDC. Acquire aeUSDC manually.` });
           break;
         }
-        const expectedAeusdc = expectedSwapOutput(amount, token, "aeusdc", scout.prices);
-        if (expectedAeusdc <= 0) {
-          instructions.push({ tool: "info", params: {}, description: `Cannot swap ${token} → aeUSDC: price feed unavailable to size min-received guard. Re-run after prices recover.` });
+        const aeusdcOut = expectedSwapOutput(amount, token, "aeusdc", scout.prices);
+        if (aeusdcOut.units <= 0) {
+          instructions.push({ tool: "info", params: {}, description: swapFloorRefusal(token, "aeusdc", scout.prices) });
           break;
         }
-        instructions.push(buildDlmmSwapInstruction(swapRoute, wallet, amount, expectedAeusdc));
+        const aeusdcSwap = buildDlmmSwapInstruction(swapRoute, wallet, amount, aeusdcOut.units);
+        aeusdcSwap.description += floorAssumptionNote(aeusdcOut.assumed);
+        instructions.push(aeusdcSwap);
         // Step 2 amount depends on Step 1 swap output: use expected output as estimate
         // Agent must read swap tx result and substitute actual received amount before executing
-        const graniteEstimate = String(expectedAeusdc);
+        const graniteEstimate = String(aeusdcOut.units);
         instructions.push({
           tool: "call_contract",
           params: {
@@ -3591,7 +4163,8 @@ export function buildDeployInstructions(
       // Read atomic balances of the pool's two tokens from scout. `scout.balances`
       // is typed with fixed keys, so we cast through Record<string, …> to index by
       // the pool's token-symbol strings.
-      const balances = scout.balances as unknown as Record<string, TokenBalance>;
+      // What can move: STX locked in stacking is not in it (`movableBalances`, the idle figure's own function).
+      const balances = movableBalances(scout) as unknown as Record<string, TokenBalance>;
       const xMeta = TOKENS[pool.tokenX];
       const yMeta = TOKENS[pool.tokenY];
       const xBalAtomic = atomicOf(balances[pool.tokenX]);
@@ -3663,7 +4236,7 @@ export function buildDeployInstructions(
         // In the coin's units, like every other figure a person reads. "you hold
         // 345401878 and named 1000000000" is the same defect as the signing card
         // headlines, on a sentence whose whole job is to be understood.
-        refusal = `Insufficient ${coinName(token)} for ${pool.name}: you hold ${said(namedHeld, token)} and named ${said(amount, token)}.`;
+        refusal = `Insufficient ${coinName(token)} for ${pool.name}: you hold ${said(namedHeld, token)} and named ${said(amount, token)}.${lockedStxNote(scout, token)}`;
         break;
       }
 
@@ -3678,7 +4251,7 @@ export function buildDeployInstructions(
         // migrate lands (Phase 8), and flagged so nobody reads it as live.
         if (fundsInWalletNow && BigInt(counterAtomic) > counterHeld) {
           const counterToken = namedIsX ? pool.tokenY : pool.tokenX;
-          refusal = `--counter-amount ${said(counterAtomic, counterToken)} exceeds your ${coinName(counterToken)} balance of ${said(counterHeld, counterToken)}.`;
+          refusal = `--counter-amount ${said(counterAtomic, counterToken)} exceeds your ${coinName(counterToken)} balance of ${said(counterHeld, counterToken)}.${lockedStxNote(scout, counterToken)}`;
           break;
         }
         bins.push({
@@ -3957,10 +4530,11 @@ export function buildWithdrawInstructions(protocol: Protocol, scout: ScoutResult
       // unstake sUSDh -> creates claim in silo -> withdraw after cooldown
       // staking-v1-1 is the active contract (staking-v1 is deactivated)
       // Unstake burns sUSDh and creates a claim: postConditionMode must be "allow"
-      // SUPERSEDED, see the note twelve lines below: a burn IS attributed to a sender,
+      // SUPERSEDED, see the note thirteen lines below: a burn IS attributed to a sender,
       // so deny is achievable here and allow is a defect rather than a requirement.
       const susdhSats = atomicOf(scout.balances.susdh);
       if (susdhSats <= 0n) return [{ tool: "info", params: {}, description: "No sUSDh position to withdraw" }];
+      const wait = hermeticaWaitText(scout.positions.hermetica?.cooldown_seconds ?? null);
       return [
         {
           tool: "call_contract",
@@ -3995,8 +4569,8 @@ export function buildWithdrawInstructions(protocol: Protocol, scout: ScoutResult
         },
         {
           tool: "info",
-          params: { note: "After 7-day cooldown, call staking-silo-v1-1.withdraw(claim-id) to receive USDh" },
-          description: "NOTE: 7-day unstake cooldown. Run withdraw again after cooldown to claim USDh.",
+          params: { note: `After the cooldown, call staking-silo-v1-1.withdraw(claim-id) to receive USDh. ${wait}` },
+          description: `NOTE: ${wait} Run withdraw again after it to claim USDh.`,
         },
       ];
     }
@@ -4004,6 +4578,9 @@ export function buildWithdrawInstructions(protocol: Protocol, scout: ScoutResult
     case "granite": {
       // Use actual LP shares from on-chain position, not hardcoded 0
       const granitePos = scout.positions.granite;
+      if (granitePos.state === "unknown" || (granitePos.has_position && granitePos.lp_shares === undefined)) {
+        return [{ tool: "info", params: {}, description: "Granite could not be read this run, so whether there is a supply to withdraw is unknown. Run the scan again." }];
+      }
       const shares = granitePos.lp_shares ?? "0";
       if (shares === "0") return [{ tool: "info", params: {}, description: "No Granite LP position to withdraw" }];
       // Granite follows ERC-4626: redeem(shares) burns share count, returns aeUSDC.
@@ -4125,6 +4702,12 @@ export function emergencyIncompleteNotes(scout: ScoutResult): string {
     hodlmmUnread.length > 0
       ? ` INCOMPLETE: HODLMM ${hodlmmUnread.join(", ")} could not be read, so a withdraw from ${hodlmmUnread.length === 1 ? "that pool" : "those pools"} may be missing. Check HODLMM by hand before relying on this list.`
       : "",
+    scout.positions.granite.state === "unknown"
+      ? " INCOMPLETE: Granite could not be read, so any Granite supply is invisible to this run and its withdraw leg may be missing. Check Granite by hand before relying on this list."
+      : "",
+    scout.positions.granite.loan
+      ? " INCOMPLETE: this wallet has a Granite borrowing account (collateral posted, a loan perhaps owed), and this exit repays no loan."
+      : "",
   ].join("");
 }
 
@@ -4153,15 +4736,104 @@ export function buildEmergencyInstructions(scout: ScoutResult): ExecuteInstructi
 // ==  SAFETY PIPELINE
 // =============================================================================
 
-function withDisclaimer(result: Omit<EngineResult, "disclaimer">): EngineResult {
-  return { ...result, disclaimer: DISCLAIMER };
+/**
+ * What one deposit is projected to earn, from the amount being deposited and that coin's price. The dollar
+ * figures are null when the coin has no price this run: a preview never states $0 for a deposit nobody priced.
+ */
+export function deployEconomics(prices: ScanPrices, token: string, amount: number, targetOpt: YieldOption): DeployEconomics {
+  const meta = TOKENS[token];
+  const quoted = (prices as unknown as Record<string, number | null | undefined>)[token];
+  const priceUsd = typeof quoted === "number" && quoted > 0 ? quoted : null;
+  const amountUsd = meta && priceUsd !== null ? (amount / Math.pow(10, meta.decimals)) * priceUsd : null;
+  const dailyForThis = amountUsd === null ? null
+    : amountUsd > 0 ? round((amountUsd * targetOpt.apy_pct / 100) / 365, 4) : 0;
+  return {
+    apy_pct: targetOpt.apy_pct,
+    amount_usd: amountUsd === null ? null : round(amountUsd, 4),
+    yield_7d_usd: dailyForThis === null ? null : round(dailyForThis * 7, 4),
+    yield_30d_usd: dailyForThis === null ? null : round(dailyForThis * 30, 4),
+    gas_estimate_stx: targetOpt.gas_to_enter_stx,
+    // The option's own ratio is a RANKING figure over the whole wallet, so
+    // it is reported as that and not as a claim about this transaction.
+    ytg_ratio_for_wallet: targetOpt.ytg_ratio,
+    // The honest headline, and it is deliberately the unflattering one.
+    // `gas_estimate_stx` is a DIVISOR this skill uses to rank options, not
+    // the fee anybody pays: SmartX puts a real fee on the transaction, and
+    // it is larger than any estimate in this file.
+    //
+    // The note says what the number is NOT and does not quote the real fee.
+    // An earlier version named "its own floor of 0.25 STX" and reasoned
+    // about multiples of it, which is precisely the duplication the header
+    // at the top of this file says it removed: the fee lives in
+    // SmartX's own fee code, and a copy here is a second answer free
+    // to drift from the first. This file measures a rate; it does not set a
+    // fee.
+    //
+    // Whoever renders this must not let a small holder believe the entry is
+    // cheaper than it is, which is the same disservice as refusing them,
+    // wearing better manners.
+    note: `${amountUsd === null || dailyForThis === null
+      ? `This deposit could not be valued in dollars: ${coinName(token)} has no checked price this run, so what it earns in seven days is unknown.`
+      : `Depositing about $${round(amountUsd, 4)} at ${targetOpt.apy_pct}% earns about $${round(dailyForThis * 7, 4)} in seven days.`} The ${targetOpt.gas_to_enter_stx} STX beside each option is a RANKING estimate, not the fee you pay: SmartX sets the transaction fee when it builds the transaction, and it is higher than this. Worth doing only if you plan to stay in. Your money, your call.`,
+  };
+}
+
+/**
+ * The scan as it leaves the engine, for MB and for any caller. A balance the run could not read is handed on as
+ * null in every figure (amount, dollars, units, locked), never as the 0 the engine keeps inside, and no option is
+ * passed on, since every one would be sized from it. A price that did not come back is null, and so is the dollar
+ * value of a coin held at that price.
+ */
+export function publishScan(scout: ScoutResult): PublishedScan {
+  const a = scout.available;
+  const balances = {} as Record<keyof WalletBalances, PublishedBalance>;
+  for (const k of WALLET_KEYS) {
+    const b = scout.balances[k];
+    balances[k] = a.balances ? { ...b } : {
+      ...b, amount: null, usd: null, atomic: null,
+      ...("locked" in b ? { locked: null } : {}), ...("locked_atomic" in b ? { locked_atomic: null } : {}),
+    };
+  }
+  const priced: Record<string, boolean> = {
+    sbtc: a.price_sbtc, stx: a.price_stx, usdcx: a.price_usdcx, usdh: a.price_usdh, aeusdc: a.price_aeusdc,
+    ststx: a.price_ststx, zest: a.price_zest, leo: a.price_leo, susdh: a.price_susdh && a.price_usdh,
+  };
+  for (const [k, ok] of Object.entries(priced)) {
+    const b = balances[k as keyof WalletBalances];
+    if (!ok && b.amount !== 0) b.usd = null;
+  }
+  const prices: ScanPrices = {
+    ...scout.prices,
+    sbtc: a.price_sbtc ? scout.prices.sbtc : null, stx: a.price_stx ? scout.prices.stx : null,
+    usdcx: a.price_usdcx ? scout.prices.usdcx : null, usdh: a.price_usdh ? scout.prices.usdh : null, aeusdc: a.price_aeusdc ? scout.prices.aeusdc : null,
+    ststx: a.price_ststx ? scout.prices.ststx : null, zest: a.price_zest ? scout.prices.zest : null, leo: a.price_leo ? scout.prices.leo : null,
+  };
+  return {
+    ...scout, balances, prices,
+    options: a.balances ? scout.options : [],
+    break_prices: { ...scout.break_prices, current_sbtc_price_usd: a.price_sbtc ? scout.break_prices.current_sbtc_price_usd : null },
+  };
+}
+
+/** A deposit's projected yield. The dollar figures are null when the coin being deployed has no price this run. */
+type DeployEconomics = {
+  apy_pct: number; amount_usd: number | null; yield_7d_usd: number | null; yield_30d_usd: number | null;
+  gas_estimate_stx: number; ytg_ratio_for_wallet: number | null; note: string;
+};
+
+/** What the pipeline returns inside the engine, before the scan is published. */
+type PipelineResult = Omit<EngineResult, "disclaimer" | "scout"> & { scout?: ScoutResult };
+
+function withDisclaimer(result: PipelineResult): EngineResult {
+  const { scout, ...rest } = result;
+  return { ...rest, ...(scout ? { scout: publishScan(scout) } : {}), disclaimer: DISCLAIMER };
 }
 
 async function runPipeline(wallet: string, command: string, opts: Record<string, string>): Promise<EngineResult> {
   return withDisclaimer(await _runPipeline(wallet, command, opts));
 }
 
-async function _runPipeline(wallet: string, command: string, opts: Record<string, string>): Promise<Omit<EngineResult, "disclaimer">> {
+async function _runPipeline(wallet: string, command: string, opts: Record<string, string>): Promise<PipelineResult> {
   // ONE spelling of the token, settled before anything reads it.
   //
   // Three places compared this string against lowercase names and disagreed about
@@ -4352,6 +5024,29 @@ async function _runPipeline(wallet: string, command: string, opts: Record<string
     };
   }
 
+  // Step 1c: a deposit larger than what can move is refused here, before any gate reads the network, so the
+  // person is told the reason that is about their own wallet (never STX locked in stacking: a deposit sized from it
+  // fails on chain and costs the fee).
+  //
+  // `refused`, not `error`. This is the SAME FACT the builder refuses on
+  // for a HODLMM deposit, and the two used to report it as two different
+  // statuses: `error` here, `refused` there. A caller reading the status
+  // could not tell it was one situation.
+  //
+  // This check stays, and is not replaced by the builder's, because it
+  // covers every protocol while the builder's covers the HODLMM branch
+  // only. Deleting it would leave zest, hermetica and granite deploys with
+  // no balance check at all. The builder's is a backstop that this one
+  // reaches first on the deploy path, and that is deliberate: they answer
+  // the same question the same way and neither is load bearing alone.
+  if (command === "deploy") {
+    const amount = parseAtomicAmount(opts.amount);
+    const balanceRefusal = amount === null ? null : walletBalanceRefusal(scout, opts.token ?? inferToken(opts.protocol as Protocol), amount);
+    if (balanceRefusal !== null) {
+      return { status: "refused", command, scout, refusal_reasons: [balanceRefusal] };
+    }
+  }
+
   // Step 2: Reserve check
   const reserve = await checkReserve();
 
@@ -4449,10 +5144,7 @@ async function _runPipeline(wallet: string, command: string, opts: Record<string
  * them decide. Replaces a refusal that made the decision for them, and made it
  * on the one input that is none of the product's business: how much they have.
  */
-let economics: {
-  apy_pct: number; amount_usd: number; yield_7d_usd: number; yield_30d_usd: number;
-  gas_estimate_stx: number; ytg_ratio_for_wallet: number; note: string;
-} | null = null;
+let economics: DeployEconomics | null = null;
   let description = "";
 
   switch (command) {
@@ -4511,66 +5203,11 @@ let economics: {
         // It typechecked in my hands because I filtered the compiler output and
         // never looked for these two names. The lesson is the same one this
         // codebase keeps relearning: a filtered check is not a check.
-        const meta = TOKENS[token];
-        const priceUsd = (scout.prices as unknown as Record<string, number>)[token] ?? 0;
-        const amountUsd = meta ? (amount / Math.pow(10, meta.decimals)) * priceUsd : 0;
-        const dailyForThis = amountUsd > 0
-          ? round((amountUsd * targetOpt.apy_pct / 100) / 365, 4)
-          : 0;
-        economics = {
-          apy_pct: targetOpt.apy_pct,
-          amount_usd: round(amountUsd, 4),
-          yield_7d_usd: round(dailyForThis * 7, 4),
-          yield_30d_usd: round(dailyForThis * 30, 4),
-          gas_estimate_stx: targetOpt.gas_to_enter_stx,
-          // The option's own ratio is a RANKING figure over the whole wallet, so
-          // it is reported as that and not as a claim about this transaction.
-          ytg_ratio_for_wallet: targetOpt.ytg_ratio,
-          // The honest headline, and it is deliberately the unflattering one.
-          // `gas_estimate_stx` is a DIVISOR this skill uses to rank options, not
-          // the fee anybody pays: SmartX puts a real fee on the transaction, and
-          // it is larger than any estimate in this file.
-          //
-          // The note says what the number is NOT and does not quote the real fee.
-          // An earlier version named "its own floor of 0.25 STX" and reasoned
-          // about multiples of it, which is precisely the duplication the header
-          // at the top of this file says it removed: the fee lives in
-          // `smartx-app/src/plan/fee.ts`, and a copy here is a second answer free
-          // to drift from the first. This file measures a rate; it does not set a
-          // fee.
-          //
-          // Whoever renders this must not let a small holder believe the entry is
-          // cheaper than it is, which is the same disservice as refusing them,
-          // wearing better manners.
-          note: `Depositing about $${round(amountUsd, 4)} at ${targetOpt.apy_pct}% earns about $${round(dailyForThis * 7, 4)} in seven days. The ${targetOpt.gas_to_enter_stx} STX beside each option is a RANKING estimate, not the fee you pay: SmartX sets the transaction fee when it builds the transaction, and it is higher than this. Worth doing only if you plan to stay in. Your money, your call.`,
-        };
-      }
-
-      // Balance check: refuse if requested amount exceeds wallet balance
-      const tokenKey = token as keyof WalletBalances;
-      if (scout.balances[tokenKey]) {
-        const walletUnits = atomicOf(scout.balances[tokenKey]);
-        if (BigInt(amount) > walletUnits) {
-          // `refused`, not `error`. This is the SAME FACT the builder refuses on
-          // for a HODLMM deposit, and the two used to report it as two different
-          // statuses: `error` here, `refused` there. A caller reading the status
-          // could not tell it was one situation.
-          //
-          // This check stays, and is not replaced by the builder's, because it
-          // covers every protocol while the builder's covers the HODLMM branch
-          // only. Deleting it would leave zest, hermetica and granite deploys with
-          // no balance check at all. The builder's is a backstop that this one
-          // reaches first on the deploy path, and that is deliberate: they answer
-          // the same question the same way and neither is load bearing alone.
-          return {
-            status: "refused", command, scout, reserve, guardian,
-            refusal_reasons: [`Insufficient ${token} balance: you hold ${walletUnits} and named ${amount}.`],
-          };
-        }
+        economics = deployEconomics(scout.prices, token, amount, targetOpt);
       }
 
       // The money is in the wallet already: this command's whole premise is that
-      // the caller holds it, and Step 3 above checked the balance for the named
+      // the caller holds it, and Step 1c above checked the balance for the named
       // token. The builder's own guards can be answered here.
       // A Zest deposit's reads, made here because the builder is synchronous. A refusal
       // here is the plain reason, before anything is built.
@@ -4762,13 +5399,12 @@ async function runDoctor(): Promise<void> {
     checks.push({ name: "Hiro Stacks API", ok: true, detail: `tip: ${info.stacks_tip_height}, burn: ${info.burn_block_height}` });
   } catch (e: unknown) { checks.push({ name: "Hiro Stacks API", ok: false, detail: e instanceof Error ? e.message : String(e) }); }
 
-  // 4. Tenero Price Oracle
-  try {
-    const t = await fetchJson<Record<string, Record<string, unknown>>>(`${TENERO_API}/v1/stacks/tokens/${SBTC_TOKEN}`);
-    const d = t?.data as Record<string, unknown> | undefined;
-    const p = (d?.price_usd as number) ?? 0;
-    checks.push({ name: "Tenero Price Oracle", ok: p > 0, detail: `sBTC: $${round(p, 2)}` });
-  } catch (e: unknown) { checks.push({ name: "Tenero Price Oracle", ok: false, detail: e instanceof Error ? e.message : String(e) }); }
+  // 4. Dollar prices: Bitflow's pool list and CoinGecko, which must agree
+  {
+    const checked = await readCheckedPrices();
+    const sbtc = checked.usd.sbtc;
+    checks.push({ name: "Checked prices (Bitflow and CoinGecko agree)", ok: sbtc !== null, detail: sbtc === null ? `sBTC: ${checked.unread.sbtc}` : `sBTC: $${round(sbtc, 2)}` });
+  }
 
   // 5. Bitflow HODLMM API
   try {
@@ -4850,6 +5486,68 @@ export function hodlmmQuietRow(h: HodlmmPositions): string | null {
   return h.has_position ? null : `| HODLMM     | Idle | No positions across ${HODLMM_POOLS.length} pools |`;
 }
 
+/** Section 6 of the report: the sBTC prices where a HODLMM range is left. */
+export function breakPriceLines(scout: ScoutResult): string[] {
+  const L: string[] = [];
+  const avail = scout.available;
+  const bp = scout.break_prices;
+  L.push("## 6. Break Prices");
+  L.push("");
+  L.push("| Trigger | sBTC Price |");
+  L.push("|---------|----------:|");
+  const exitPool = bp.hodlmm_range_exit_pool ? `, ${bp.hodlmm_range_exit_pool}` : "";
+  // An exit the chain did not give is said as not read, never left off as if there were none. The scan may come
+  // from a run before `hodlmm_range_exit_unread` existed, so it is read defensively.
+  const exitUnread = bp.hodlmm_range_exit_unread ?? null;
+  const exitRow = (side: "low" | "high", v: number | null) => {
+    if (v) L.push(`| HODLMM range exit (${side}${exitPool}) | **$${v.toLocaleString()}** |`);
+    else if (bp.hodlmm_range_exit_pool && exitUnread) L.push(`| HODLMM range exit (${side}${exitPool}) | not read |`);
+  };
+  exitRow("low", bp.hodlmm_range_exit_low_usd);
+  // A break price is the number somebody sets an alarm against, so a price that was not checked is never printed
+  // as a quote here.
+  const nowUsd = avail.price_sbtc ? bp.current_sbtc_price_usd : null;
+  L.push(`| Current sBTC price | ${nowUsd !== null ? `$${nowUsd.toLocaleString()}` : "unknown"} |`);
+  exitRow("high", bp.hodlmm_range_exit_high_usd);
+  L.push("");
+  if (exitUnread) {
+    L.push(`Range exit not read: ${exitUnread}.`);
+    L.push("");
+  }
+  if (bp.hodlmm_range_exit_low_usd && bp.hodlmm_range_exit_high_usd) {
+    // Only with a price that was read: an unread sBTC price arrives here as 0.
+    if (nowUsd !== null) {
+      const now = nowUsd;
+      const low = bp.hodlmm_range_exit_low_usd;
+      const high = bp.hodlmm_range_exit_high_usd;
+      const pool = bp.hodlmm_range_exit_pool ?? "HODLMM";
+      const usd = (v: number) => `$${round(v, 0).toLocaleString()}`;
+      // Only a price inside the range earns fees; outside it the position sits idle, so it is never called safe there.
+      if (now < low || now > high) {
+        L.push(`sBTC at ${usd(now)} is ${now < low ? "below" : "above"} your ${pool} range (${usd(low)} to ${usd(high)}): it earns no fees until the price returns or the range is moved.`);
+      } else {
+        L.push(`sBTC at ${usd(now)} is inside your ${pool} range: ${usd(now - low)} above the low exit, ${usd(high - now)} below the high exit.`);
+      }
+      L.push("");
+    }
+  } else if (!bp.hodlmm_range_exit_pool) {
+    // A held pool with sBTC as its price coin has no sBTC dollar figure; say why rather than leave a gap.
+    const other = scout.positions.hodlmm.pools
+      .map(p => HODLMM_POOLS.find(d => d.id === p.pool_id))
+      .filter((d): d is PoolDef => !!d && d.tokenY === "sbtc");
+    for (const d of other) {
+      L.push(`No sBTC break price for ${d.name}: ${d.name} prices ${d.name.split("-")[0]} in sBTC, not sBTC in dollars.`);
+    }
+    if (other.length > 0) L.push("");
+  }
+  return L;
+}
+
+/** The safety table's prices row. A missing price refuses nothing, so it reads as a note, never as a failed gate. */
+export function pricesGateRow(prices: { ok: boolean; detail: string }): string {
+  return `| Prices | ${prices.ok ? "PASS" : "NOTE"} | ${prices.detail} |`;
+}
+
 function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: GuardianResult): string {
   const L: string[] = [];
 
@@ -4883,21 +5581,25 @@ function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: Guar
   // $0 through a dead feed. Hiding a figure that IS known is a smaller failure
   // than inventing one, but it is still a failure, and it would have left this
   // table saying "unknown" beside a total the same run stated exactly.
-  const usd = (b: TokenBalance, priced: boolean) =>
-    avail.balances && (priced || b.amount === 0) ? `$${b.usd}` : "unknown";
+  // A coin whose read came back but has no checked price says that, not "unknown": its amount is known.
+  const usd = (b: TokenBalance, priced: boolean, read = true) => {
+    if (!avail.balances) return "unknown";
+    if (b.usd !== null && (priced || b.amount === 0)) return `$${b.usd}`;
+    return read ? "no checked price" : "unknown";
+  };
   L.push("## 1. What You Have (available in wallet)");
   L.push("");
   L.push("| Token   | Amount             | USD      |");
   L.push("|---------|--------------------|---------:|");
   L.push(`| sBTC    | ${pad(amt(scout.balances.sbtc.amount), 18)} | ${usd(scout.balances.sbtc, avail.price_sbtc)} |`);
   L.push(`| STX     | ${pad(amt(scout.balances.stx.amount), 18)} | ${usd(scout.balances.stx, avail.price_stx)} |`);
-  // The four stablecoins are pegged at $1 in this file rather than quoted, so
-  // their dollar column depends on the balance read alone and survives a dead
-  // price feed.
-  L.push(`| USDCx   | ${pad(amt(scout.balances.usdcx.amount), 18)} | ${usd(scout.balances.usdcx, true)} |`);
-  L.push(`| USDh    | ${pad(amt(scout.balances.usdh.amount), 18)} | ${usd(scout.balances.usdh, true)} |`);
-  L.push(`| sUSDh   | ${pad(amt(scout.balances.susdh.amount), 18)} | ${usd(scout.balances.susdh, true)} |`);
-  L.push(`| aeUSDC  | ${pad(amt(scout.balances.aeusdc.amount), 18)} | ${usd(scout.balances.aeusdc, true)} |`);
+  const stxLocked = avail.balances ? scout.balances.stx.locked ?? 0 : 0;
+  // The dollar coins are checked like the rest, never pegged. sUSDh is worth Hermetica's rate times USDh's price, so
+  // it needs that read (an unread rate is "unknown") and that price.
+  L.push(`| USDCx   | ${pad(amt(scout.balances.usdcx.amount), 18)} | ${usd(scout.balances.usdcx, avail.price_usdcx)} |`);
+  L.push(`| USDh    | ${pad(amt(scout.balances.usdh.amount), 18)} | ${usd(scout.balances.usdh, avail.price_usdh)} |`);
+  L.push(`| sUSDh   | ${pad(amt(scout.balances.susdh.amount), 18)} | ${usd(scout.balances.susdh, avail.price_susdh && avail.price_usdh, avail.price_susdh)} |`);
+  L.push(`| aeUSDC  | ${pad(amt(scout.balances.aeusdc.amount), 18)} | ${usd(scout.balances.aeusdc, avail.price_aeusdc)} |`);
   L.push(`| stSTX   | ${pad(amt(scout.balances.ststx.amount), 18)} | ${usd(scout.balances.ststx, avail.price_ststx)} |`);
   L.push(`| ZEST    | ${pad(amt(scout.balances.zest.amount), 18)} | ${usd(scout.balances.zest, avail.price_zest)} |`);
   L.push(`| LEO     | ${pad(amt(scout.balances.leo.amount), 18)} | ${usd(scout.balances.leo, avail.price_leo)} |`);
@@ -4905,18 +5607,31 @@ function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: Guar
   // held to the strictest test. It prints a figure only when every component of
   // it was measured. A missing price on a token they hold NONE of leaves the sum
   // exact, so that case still shows the number instead of hiding a good answer.
-  const walletUsd = round(scout.balances.sbtc.usd + scout.balances.stx.usd + scout.balances.usdcx.usd + scout.balances.usdh.usd + scout.balances.susdh.usd + scout.balances.aeusdc.usd
-    + scout.balances.ststx.usd + scout.balances.zest.usd + scout.balances.leo.usd, 2);
-  const totalKnown = avail.balances
+  const walletUsd = sumUsd(scout.balances, WALLET_KEYS);
+  const totalKnown = walletUsd !== null && avail.balances
     && (avail.price_sbtc || scout.balances.sbtc.amount === 0)
     && (avail.price_stx || scout.balances.stx.amount === 0)
+    && (avail.price_usdcx || scout.balances.usdcx.amount === 0)
+    && (avail.price_usdh || scout.balances.usdh.amount === 0)
+    && (avail.price_aeusdc || scout.balances.aeusdc.amount === 0)
     && (avail.price_ststx || scout.balances.ststx.amount === 0)
     && (avail.price_zest || scout.balances.zest.amount === 0)
-    && (avail.price_leo || scout.balances.leo.amount === 0);
+    && (avail.price_leo || scout.balances.leo.amount === 0)
+    && ((avail.price_susdh && avail.price_usdh) || scout.balances.susdh.amount === 0);
   L.push(`| **Wallet Total** |              | ${totalKnown ? `**$${walletUsd}**` : "**unknown**"} |`);
   L.push("");
+  if (stxLocked > 0) {
+    L.push(`The STX above includes ${stxLocked} STX locked in stacking: it is already at work, so it is not counted as idle and no option below is sized from it.`);
+    L.push("");
+  }
   if (avail.unavailable.length > 0) {
     L.push(`> **Some reads did not return this run: ${avail.unavailable.join(", ")}.** Every cell above marked "unknown" is exactly that: unknown. It is NOT zero, and it is not a statement about what you hold. Run the scan again.`);
+    L.push("");
+  }
+  // A price is used only when two live sources agree on it. The scan may come from a run before `unpriced` existed.
+  const unpriced = avail.balances ? avail.unpriced ?? [] : [];
+  if (unpriced.length > 0) {
+    L.push(`No checked price, so these are not valued: ${unpriced.join("; ")}. The amounts are as read.`);
     L.push("");
   }
 
@@ -4937,14 +5652,13 @@ function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: Guar
   // would tell somebody their stake is gone.
   const hermStaked = scout.balances.susdh.amount > 0;
   const hermDetail = !avail.balances
-    ? `Position unknown: the wallet read failed, so a sUSDh stake could not be seen either way (rate: ${herm.exchange_rate})`
+    ? `Position unknown: the wallet read failed, so a sUSDh stake could not be seen either way (${herm.exchange_rate === null ? "rate not read" : `rate: ${herm.exchange_rate}`})`
     : hermStaked
-    ? `${scout.balances.susdh.amount} sUSDh staked (rate: ${herm.exchange_rate})`
+    ? `${scout.balances.susdh.amount} sUSDh staked (${herm.exchange_rate === null ? "rate not read" : `rate: ${herm.exchange_rate}`})`
     : herm.detail;
   L.push(`| Hermetica  | ${!avail.balances ? "**UNKNOWN**" : hermStaked ? "**ACTIVE**" : "Idle"} | ${hermDetail} |`);
 
-  const g = scout.positions.granite;
-  L.push(`| Granite    | ${g.has_position ? "**ACTIVE**" : "Idle"} | ${g.detail} (accepts: ${g.accepted_token}) |`);
+  L.push(graniteRow(scout.positions.granite));
 
   const h = scout.positions.hodlmm;
   let deployedUsd = 0;
@@ -4999,8 +5713,7 @@ function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: Guar
     L.push("| # | Protocol | Pool | Token | APY | Daily | Monthly | YTG | Gates | Note |");
     L.push("|---|----------|------|-------|----:|------:|--------:|----:|-------|------|");
     deployNow.forEach((o, i) => {
-      const ytg = o.ytg_profitable ? `${o.ytg_ratio}x` : `**${o.ytg_ratio}x**`;
-      L.push(`| ${i + 1} | ${o.protocol} | ${o.pool} | ${o.token_needed} | ${o.apy_pct}% | $${o.daily_usd} | $${o.monthly_usd} | ${ytg} | ${gateCellFor(o)} | ${o.note} |`);
+      L.push(`| ${i + 1} | ${o.protocol} | ${o.pool} | ${o.token_needed} | ${o.apy_pct}% | ${dollarsOrUnknown(o.daily_usd)} | ${dollarsOrUnknown(o.monthly_usd)} | ${ytgCell(o)} | ${gateCellFor(o)} | ${o.note} |`);
     });
     L.push("");
     L.push("_YTG = Yield-to-Gas ratio (7d projected yield / gas cost to enter). Below 3x means the fee to enter is large next to a week of yield. It is shown so you can weigh it, and it does not stop you._");
@@ -5012,8 +5725,7 @@ function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: Guar
     L.push("| # | Protocol | Pool | Token | APY | YTG | Gates | Swap | Note |");
     L.push("|---|----------|------|-------|----:|----:|-------|------|------|");
     swapFirst.forEach((o, i) => {
-      const ytg = o.ytg_profitable ? `${o.ytg_ratio}x` : `**${o.ytg_ratio}x**`;
-      L.push(`| ${i + 1} | ${o.protocol} | ${o.pool} | ${o.token_needed} | ${o.apy_pct}% | ${ytg} | ${gateCellFor(o)} | ${o.swap_cost_note ?? "-"} | ${o.note} |`);
+      L.push(`| ${i + 1} | ${o.protocol} | ${o.pool} | ${o.token_needed} | ${o.apy_pct}% | ${ytgCell(o)} | ${gateCellFor(o)} | ${o.swap_cost_note ?? "-"} | ${o.note} |`);
     });
     L.push("");
     if (swapTableNeedsPairNote(swapFirst)) {
@@ -5040,8 +5752,9 @@ function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: Guar
   L.push("");
   L.push(`> ${scout.best_move.recommendation}`);
   L.push("");
-  const profitable = scout.options.filter(o => o.ytg_profitable && o.tier !== "acquire_to_unlock");
-  const unprofitable = scout.options.filter(o => !o.ytg_profitable && o.tier !== "acquire_to_unlock");
+  const profitable = scout.options.filter(o => o.ytg_profitable === true && o.tier !== "acquire_to_unlock");
+  const unprofitable = scout.options.filter(o => o.ytg_profitable === false && o.tier !== "acquire_to_unlock");
+  const unweighed = scout.options.filter(o => o.ytg_profitable === null && o.tier !== "acquire_to_unlock");
   if (profitable.length > 0 && unprofitable.length > 0) {
     L.push(`**YTG verdict:** ${profitable.length} option${profitable.length > 1 ? "s" : ""} profitable (yield > 3x gas), ${unprofitable.length} where the entry fee is large next to a week of yield.`);
   } else if (profitable.length > 0) {
@@ -5049,25 +5762,13 @@ function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: Guar
   } else if (unprofitable.length > 0) {
     L.push(`**YTG verdict:** On every option the entry fee is large next to a week of yield. Worth doing only if you plan to stay in. Your money, your call.`);
   }
+  if (unweighed.length > 0) {
+    L.push(`${unweighed.length} option${unweighed.length > 1 ? "s" : ""} could not be weighed against the entry fee: a price did not come back this run.`);
+  }
   L.push("");
 
   // Section 6: Break Prices
-  const bp = scout.break_prices;
-  L.push("## 6. Break Prices");
-  L.push("");
-  L.push("| Trigger | sBTC Price |");
-  L.push("|---------|----------:|");
-  if (bp.hodlmm_range_exit_low_usd) L.push(`| HODLMM range exit (low) | **$${bp.hodlmm_range_exit_low_usd.toLocaleString()}** |`);
-  // The last unguarded zero in the report. `getBreakPrices` is handed
-  // `prices.sbtc`, which is 0 when the Tenero read fails, and passes it straight
-  // through, so a run that printed "unknown" for sBTC in section 1 and named the
-  // dead price feed in its own footer still stated down here that Bitcoin is
-  // worth nothing. The two range rows above were already guarded; this one was
-  // not. A break price is the number somebody sets an alarm against, so it is
-  // the last place a placeholder should be allowed to read as a quote.
-  L.push(`| Current sBTC price | ${avail.price_sbtc ? `$${bp.current_sbtc_price_usd.toLocaleString()}` : "unknown"} |`);
-  if (bp.hodlmm_range_exit_high_usd) L.push(`| HODLMM range exit (high) | **$${bp.hodlmm_range_exit_high_usd.toLocaleString()}** |`);
-  L.push("");
+  L.push(...breakPriceLines(scout));
 
   // Section 7: Safety Gates
   L.push("## 7. Safety Gates");
@@ -5121,7 +5822,7 @@ function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: Guar
       : `${guardian.gas.estimated_stx} STX, from Hiro's TRANSFER fee rate applied to an assumed ${GAS_ASSUMED_TX_BYTES} byte call. This is the figure the gate checks, NOT the fee you pay: SmartX sets that separately when it builds the transaction. This gate only catches a TOTAL above ${MAX_GAS_STX} STX, or a read that failed.`
   } |`);
   L.push(`| Cooldown | ${guardian.cooldown.ok ? "PASS" : "**FAIL**"} | ${guardian.cooldown.remaining_hours > 0 ? `${guardian.cooldown.remaining_hours}h remaining` : "Ready"} |`);
-  L.push(`| Prices | ${guardian.prices.ok ? "PASS" : "**FAIL**"} | ${guardian.prices.detail} |`);
+  L.push(pricesGateRow(guardian.prices));
   // THE VERDICT ROW USED TO ASK THE SECOND GATE AND SKIP THE FIRST. It read
   // `guardian.can_proceed` alone, and the guardian is not the gate that decides
   // this: `_runPipeline` checks the reserve BEFORE the guardian and returns
@@ -5214,7 +5915,7 @@ program
       // project already recorded this rule once about exit codes: `ok` must read
       // the payload's own status. It applies just as much to a hardcoded string,
       // and more so, because consumers gate on this field and cannot see one
-      // level down. `smartx-app`'s server treats `degraded` as "the skill could
+      // level down. SmartX's server treats `degraded` as "the skill could
       // not answer", which is the correct handling of a scan whose balances are
       // unknown: it shows the person that something failed instead of showing
       // them an invented empty wallet.
@@ -5222,7 +5923,7 @@ program
       if (opts.format === "text") {
         console.log(renderReport(scout, reserve, guardian));
       } else {
-        console.log(JSON.stringify({ status, command: "scan", disclaimer: DISCLAIMER, scout, reserve, guardian, rendered_report: renderReport(scout, reserve, guardian) }, null, 2));
+        console.log(JSON.stringify({ status, command: "scan", disclaimer: DISCLAIMER, scout: publishScan(scout), reserve, guardian, rendered_report: renderReport(scout, reserve, guardian) }, null, 2));
       }
     } catch (err: unknown) {
       console.error(JSON.stringify({ status: "error", command: "scan", error: err instanceof Error ? err.message : String(err) }));

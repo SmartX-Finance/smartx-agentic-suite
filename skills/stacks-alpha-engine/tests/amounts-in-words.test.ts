@@ -36,10 +36,10 @@
  * sentence, driven through the real builder. A site cannot be reverted without a
  * named case failing.
  */
-import { readFileSync } from "node:fs";
 import {
   buildDeployInstructions,
   buildWithdrawInstructions,
+  scoutGranite,
   zestLoanLeg,
 } from "../stacks-alpha-engine.ts";
 
@@ -179,15 +179,18 @@ console.log("\n== The scan and the card must agree about the same holding ==");
   //
   // The raw count is still what the contract is given. `lp_shares` on the same
   // object carries it, and the redeem reads that; only the prose changed.
-  const src = readFileSync(new URL("../stacks-alpha-engine.ts", import.meta.url), "utf8");
-  const detail = src.split("\n").find(l => l.includes("Active aeUSDC supply on Granite LP")) ?? "";
+  // Driven through the real Granite read, answering with this many LP shares and no loan account.
+  const shares = 4_936_276n;
+  const read = async (_c: string, fn: string) => fn === "get-balance"
+    ? { okay: true, result: "0x0701" + shares.toString(16).padStart(32, "0") }
+    : fn === "get-user-position" ? { okay: true, result: "0x09" } : { okay: false };
+  const { position } = await scoutGranite(WALLET, read);
   check("the scan's Granite line states LP shares in the token's own units",
-    detail.includes("humanAmount(lpShares") && detail.includes("LP shares"), `line=${detail.trim()}`);
+    position.detail.includes("4.936276 LP shares"), `detail=${position.detail}`);
   check("and the raw count is still handed to the contract, unrounded",
-    src.includes("lp_shares: lpShares.toString()"), "lp_shares is no longer the raw count");
+    position.lp_shares === "4936276", `lp_shares=${position.lp_shares}`);
 
   // The two figures the two surfaces produce for one position, side by side.
-  const shares = 4_936_276n;
   const card = buildWithdrawInstructions("granite" as never,
     scout({}, { granite: { lp_shares: shares.toString() } }));
   const cardSaid = said(card).find(d => d.includes("Redeem")) ?? "";

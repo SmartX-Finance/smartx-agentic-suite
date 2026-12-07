@@ -16,8 +16,7 @@ description: "Autonomous capital protection agent for HODLMM LP positions. Evalu
 - **Withdrawal only.** This skill can only remove liquidity. It cannot add liquidity, swap tokens, or move funds to other addresses.
 - **--confirm required.** Without the `--confirm` flag, the skill evaluates but does NOT output executable MCP commands. Dry-run by default.
 - **30-minute cooldown.** After any exit, the skill refuses to execute again for 30 minutes. Prevents rapid-fire exits from transient conditions.
-- **50 STX gas cap.** Refuses to execute if estimated gas exceeds 50 STX.
-- **0.01 STX minimum balance.** Refuses to execute if wallet STX balance is insufficient for gas.
+- **Fee read, never guessed.** For an exit with a position, the skill reads the network fee rate (`gas_fee_rate_ustx_per_byte`) and says so in `gas_note`, or says it could not be read. It does not estimate the total fee and does not cap it: the total is set when the withdrawal is built and the wallet shows it before signing. A rate that cannot be read never blocks the way out.
 - **Error = RED.** If the reserve oracle or position API fails, the decision defaults to EXIT with `status: "error"`. Never returns a false HOLD when data is unavailable.
 
 **Call breakdown per `run`:**
@@ -25,7 +24,7 @@ description: "Autonomous capital protection agent for HODLMM LP positions. Evalu
 2. Bitflow HODLMM pools API: pool stats and active bin
 3. Bitflow HODLMM bins API: active bin verification
 4. Bitflow HODLMM user positions API: user's bin positions
-5. Hiro fees API: gas estimate
+5. Hiro fees API: the network fee rate, read only for an exit with a position
 6. Total: 9-10 network calls per run
 
 ---
@@ -40,7 +39,7 @@ description: "Autonomous capital protection agent for HODLMM LP positions. Evalu
 - Write state to `~/.hodlmm-emergency-exit-state.json`: local file only
 
 ### Actions requiring --confirm flag
-- **Output executable MCP withdrawal commands**: only when `--confirm` is passed AND all safety gates pass (cooldown, gas cap, position exists)
+- **Output executable MCP withdrawal commands**: only when `--confirm` is passed AND all safety gates pass (cooldown, position exists)
 
 ### Actions requiring human approval
 - **Actual execution of MCP commands**: the skill outputs commands, but a human or orchestrator must execute them. The skill itself does not call Bitflow contracts directly.
@@ -53,9 +52,8 @@ Refuse to output executable MCP commands if ANY of the following are true:
 
 1. **--confirm not passed**: dry-run only, no executable output
 2. **Cooldown active**: less than 30 minutes since last exit
-3. **Gas exceeds cap**: estimated gas > 50 STX
-4. **No position found**: nothing to withdraw
-5. **Invalid wallet address**: does not match STX address pattern
+3. **No position found**: nothing to withdraw
+4. **Invalid wallet address**: does not match STX address pattern
 
 In all refusal cases, `status: "blocked"` is returned with `refusal_reasons` listing every gate that failed.
 
@@ -73,6 +71,8 @@ The exit decision is derived from the sBTC reserve signal and bin position:
 | YELLOW | Any | WARN | Peg degraded. Do not add liquidity. |
 | RED | Any | EXIT | Peg unsafe. Withdraw immediately. |
 | DATA_UNAVAILABLE | Any | EXIT | Cannot verify safety. Withdraw. |
+
+"In range" means the wallet holds liquidity in the active bin; an active bin in a gap between held bins is out of range. An `EXIT` with no position says there is nothing to withdraw, builds no withdrawal and sets `confirm_required` to false. A negative liquidity figure or a pool missing from the pool list is an error, never "no position".
 
 ---
 
@@ -100,8 +100,9 @@ Always return strict JSON. Never return partial JSON or plain text.
     "mcp_commands": [],
     "cooldown_ok": true,
     "cooldown_remaining_min": 0,
-    "gas_ok": true,
-    "gas_estimated_stx": 0.0002,
+    "gas_fee_rate_ustx_per_byte": null,
+    "gas_estimated_stx": null,
+    "gas_note": "No withdrawal to build, so no fee was read.",
     "pool_id": "dlmm_1",
     "wallet": "SP...",
     "confirm_required": false,
@@ -138,8 +139,9 @@ Always return strict JSON. Never return partial JSON or plain text.
     ],
     "cooldown_ok": true,
     "cooldown_remaining_min": 0,
-    "gas_ok": true,
-    "gas_estimated_stx": 0.0002,
+    "gas_fee_rate_ustx_per_byte": 1,
+    "gas_estimated_stx": null,
+    "gas_note": "Network fee rate 1 microSTX per byte. The total fee is not estimated here: it is set when the withdrawal is built and is shown in the wallet before signing.",
     "pool_id": "dlmm_1",
     "wallet": "SP...",
     "confirm_required": false,
@@ -163,8 +165,9 @@ Always return strict JSON. Never return partial JSON or plain text.
     "mcp_commands": [],
     "cooldown_ok": false,
     "cooldown_remaining_min": 15,
-    "gas_ok": true,
-    "gas_estimated_stx": 0.0002,
+    "gas_fee_rate_ustx_per_byte": 1,
+    "gas_estimated_stx": null,
+    "gas_note": "Network fee rate 1 microSTX per byte. The total fee is not estimated here: it is set when the withdrawal is built and is shown in the wallet before signing.",
     "pool_id": "dlmm_1",
     "wallet": "SP...",
     "confirm_required": false,
@@ -188,8 +191,9 @@ Always return strict JSON. Never return partial JSON or plain text.
     "mcp_commands": [],
     "cooldown_ok": false,
     "cooldown_remaining_min": 0,
-    "gas_ok": false,
-    "gas_estimated_stx": 0,
+    "gas_fee_rate_ustx_per_byte": null,
+    "gas_estimated_stx": null,
+    "gas_note": "Nothing was built, so no fee was read.",
     "pool_id": "dlmm_1",
     "wallet": "SP...",
     "confirm_required": false,

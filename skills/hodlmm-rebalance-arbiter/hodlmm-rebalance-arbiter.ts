@@ -56,9 +56,12 @@ interface BinGuardianSignal {
   active_bin: number;
   user_bin_range: { min: number; max: number; count: number } | null;
   in_range: boolean | null;
-  slippage_pct: number;
-  volume_24h_usd: number;
-  apr_24h_pct: number;
+  /** Null when it could not be measured: a price it needs was not read. Never 0 for "not measured". */
+  slippage_pct: number | null;
+  /** The pool's figures from Bitflow's app list, each null when it did not come back as a number. */
+  tvl_usd: number | null;
+  volume_24h_usd: number | null;
+  apr_24h_pct: number | null;
   pool_id: string;
   pair: string;
   raw_action: string;
@@ -129,15 +132,6 @@ interface QuotesPool {
   bin_step: number;
 }
 
-interface UserBin {
-  binId?: number | string;
-  bin_id?: number | string;
-  liquidity?: number | string;
-  user_liquidity?: number | string;
-  userLiquidity?: number | string;
-  isActive?: boolean;
-}
-
 interface BinQuote {
   bin_id: number;
   price?: string;
@@ -145,12 +139,13 @@ interface BinQuote {
 
 interface BinsResponse {
   bins?: BinQuote[];
-  active_bin_id?: number;
+  active_bin_id?: unknown;
 }
 
 // ── Fetch helper ───────────────────────────────────────────────────────────────
 
-async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+/** The response, asking once more on a 429. Throws when the network fails or the timeout passes. */
+async function fetchResponse(url: string, init?: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -163,23 +158,113 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
         ...(init?.headers ?? {}),
       },
     });
-    if (res.status === 429) {
-      await new Promise(r => setTimeout(r, 1500 + Math.random() * 1000));
-      const retry = await fetch(url, {
-        ...init,
-        headers: { "User-Agent": USER_AGENT, Accept: "application/json", ...(init?.headers ?? {}) },
-      });
-      if (!retry.ok) throw new Error(`HTTP ${retry.status} from ${url} (after retry)`);
-      return retry.json() as Promise<T>;
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
-    return res.json() as Promise<T>;
+    if (res.status !== 429) return res;
+    await new Promise(r => setTimeout(r, 1500 + Math.random() * 1000));
+    return await fetch(url, {
+      ...init,
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json", ...(init?.headers ?? {}) },
+    });
   } finally {
     clearTimeout(timeout);
   }
 }
 
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetchResponse(url, init);
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+  return res.json() as Promise<T>;
+}
+
+/**
+ * A bin id, or null when the value is not one. Strict, as in hodlmm-bin-guardian: `Number()` alone turns
+ * `null` and `""` into bin 0 and `"0x28d"` into 653, real bins that would move the edges of a position.
+ */
+function binIdOf(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isInteger(raw) && raw >= 0 ? raw : null;
+  if (typeof raw === "string" && /^\d+$/.test(raw)) return Number(raw);
+  return null;
+}
+
+/**
+ * The ids of the bins this wallet holds liquidity in, sorted. An empty list ONLY when the read worked and found
+ * nothing: the endpoint's own 404 saying the wallet has no bins here, or bins that all read zero.
+ *
+ * Every other answer throws, so the verdict is DEGRADED. A failed read used to return an empty list, and an empty
+ * list is "No HODLMM position found ... Deploy liquidity first": a holder whose read timed out was told to deploy
+ * liquidity they already have.
+ */
+async function fetchHeldBinIds(wallet: string, poolId: string): Promise<number[]> {
+  const unread = (why: string) => new Error(`could not read this wallet's position in ${poolId}: ${why}`);
+
+  let res: Response;
+  try {
+    res = await fetchResponse(`${BITFLOW_BASE}/api/app/v1/users/${wallet}/positions/${poolId}/bins`);
+  } catch (e: unknown) {
+    throw unread(e instanceof Error ? e.message : String(e));
+  }
+  if (res.status === 404) {
+    const body = await res.text().catch(() => "");
+    if (/no pool bins/i.test(body)) return [];
+    throw unread("the endpoint answered 404 without saying this wallet has no bins here");
+  }
+  if (!res.ok) throw unread(`HTTP ${res.status} from the positions endpoint`);
+
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    throw unread("the positions endpoint did not answer in JSON");
+  }
+  const d = typeof data === "object" && data !== null ? data as Record<string, unknown> : {};
+  const raw = Array.isArray(data) ? data : [d.bins, d.data].find(Array.isArray) as unknown[] | undefined;
+  if (!raw) throw unread("the positions endpoint answered in a shape this skill does not recognise");
+
+  const bins = (raw as unknown[]).map((b) => {
+    const r = typeof b === "object" && b !== null ? b as Record<string, unknown> : {};
+    // The wallet's own share only. A bin's total `liquidity` is everyone's, and reading it claimed a position.
+    const v = r.userLiquidity ?? r.user_liquidity;
+    const liquidity = typeof v === "number" ? v
+      : typeof v === "string" && v.trim() !== "" ? Number(v)
+      : NaN;
+    return { id: binIdOf(r.bin_id ?? r.binId), liquidity: Number.isFinite(liquidity) ? liquidity : null };
+  });
+  // Live data carries a figure on every bin, zero included, so a bin without one is a renamed or reshaped field.
+  if (bins.some((b) => b.liquidity === null)) throw unread("a bin carried no liquidity figure this skill can read");
+  // No holding is below zero. Filtered as "not above zero" it read as an empty bin, and a wallet as holding nothing.
+  if (bins.some((b) => (b.liquidity as number) < 0)) throw unread("a bin carried a negative liquidity figure, which no holding can have");
+  const held = bins.filter((b) => (b.liquidity as number) > 0);
+  if (held.some((b) => b.id === null)) throw unread("a bin holding liquidity carried no id this skill can read");
+  return held.map((b) => b.id as number).sort((a, z) => a - z);
+}
+
 // ── Signal 1: Bin Guardian (inline) ────────────────────────────────────────────
+
+/** A number that came back as one, or null. */
+function finiteOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/**
+ * How far the pool's active bin sits from the market, in percent, or null with the reason when a figure it needs was
+ * not read. The bin prices X in Y, so it is put in dollars with Y's own price before the two are compared: a pool
+ * quoted in sBTC is otherwise compared in two different units.
+ */
+export function measureSlippage(
+  appPool: AppPool | undefined, binsData: BinsResponse, activeBin: number,
+): { pct: number; why: null } | { pct: null; why: string } {
+  const x = appPool?.tokens?.tokenX, y = appPool?.tokens?.tokenY;
+  const positive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+  if (!appPool) return { pct: null, why: "the pool is not in Bitflow's app list" };
+  if (!positive(x?.priceUsd)) return { pct: null, why: `no market price for ${x?.symbol ?? "the base coin"}` };
+  if (!positive(y?.priceUsd)) return { pct: null, why: `no market price for ${y?.symbol ?? "the quote coin"}` };
+  if (!Number.isInteger(x?.decimals) || !Number.isInteger(y?.decimals)) return { pct: null, why: "the coins' decimals were not given" };
+  const raw = binsData.bins?.find(b => b.bin_id === activeBin)?.price;
+  const binPrice = raw === undefined || raw === null ? Number.NaN : parseFloat(String(raw));
+  if (!positive(binPrice)) return { pct: null, why: `no price for active bin ${activeBin}` };
+  const binUsd = (binPrice / 1e8) * Math.pow(10, (x as AppPoolToken).decimals - (y as AppPoolToken).decimals) * (y as AppPoolToken).priceUsd;
+  const pct = Math.abs(binUsd - (x as AppPoolToken).priceUsd) / (x as AppPoolToken).priceUsd * 100;
+  return Number.isFinite(pct) ? { pct, why: null } : { pct: null, why: "the slippage did not compute to a number" };
+}
 
 async function fetchBinGuardianSignal(wallet: string, poolId: string): Promise<BinGuardianSignal> {
   const errorSignal = (msg: string): BinGuardianSignal => ({
@@ -188,9 +273,10 @@ async function fetchBinGuardianSignal(wallet: string, poolId: string): Promise<B
     active_bin: 0,
     user_bin_range: null,
     in_range: null,
-    slippage_pct: 0,
-    volume_24h_usd: 0,
-    apr_24h_pct: 0,
+    slippage_pct: null,
+    tvl_usd: null,
+    volume_24h_usd: null,
+    apr_24h_pct: null,
     pool_id: poolId,
     pair: "unknown",
     raw_action: msg,
@@ -208,9 +294,10 @@ async function fetchBinGuardianSignal(wallet: string, poolId: string): Promise<B
     const appData = await fetchJson<{ data?: AppPool[] }>(`${BITFLOW_BASE}/api/app/v1/pools`);
     const appPool = (appData.data ?? []).find(p => p.poolId === poolId);
 
-    const tvl = appPool?.tvlUsd ?? 0;
-    const volume = appPool?.volumeUsd1d ?? 0;
-    const apr = appPool?.apr24h ?? 0;
+    // A figure that did not come back is unread, never 0: a 0 here once told an out-of-range holder they were in range.
+    const tvl = finiteOrNull(appPool?.tvlUsd);
+    const volume = finiteOrNull(appPool?.volumeUsd1d);
+    const apr = finiteOrNull(appPool?.apr24h);
     const tokenXSymbol = appPool?.tokens?.tokenX?.symbol ?? "?";
     const tokenYSymbol = appPool?.tokens?.tokenY?.symbol ?? "?";
     const pair = `${tokenXSymbol}/${tokenYSymbol}`;
@@ -219,95 +306,54 @@ async function fetchBinGuardianSignal(wallet: string, poolId: string): Promise<B
     const binsData = await fetchJson<BinsResponse>(
       `${BITFLOW_BASE}/api/quotes/v1/bins/${poolId}`
     );
-    const activeBin = binsData.active_bin_id ?? pool.active_bin ?? 0;
-
-    // Fetch user position bins (404 = no position, not an error)
-    let userBins: UserBin[] = [];
-    try {
-      const posUrl = `${BITFLOW_BASE}/api/app/v1/users/${wallet}/positions/${poolId}/bins`;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-      try {
-        const res = await fetch(posUrl, {
-          signal: controller.signal,
-          headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-        });
-        if (res.status === 404) {
-          // No position, not an error, just empty
-          userBins = [];
-        } else if (res.ok) {
-          const userBinsRaw = await res.json() as UserBin[] | { bins?: UserBin[]; data?: UserBin[]; detail?: string };
-          if (Array.isArray(userBinsRaw)) {
-            userBins = userBinsRaw;
-          } else if (typeof userBinsRaw === "object" && userBinsRaw !== null) {
-            if ("detail" in userBinsRaw) {
-              userBins = []; // API returns {detail: "..."} for no position
-            } else {
-              userBins = (userBinsRaw as { bins?: UserBin[]; data?: UserBin[] }).bins
-                ?? (userBinsRaw as { bins?: UserBin[]; data?: UserBin[] }).data
-                ?? [];
-            }
-          }
-        }
-      } finally {
-        clearTimeout(timeout);
-      }
-    } catch {
-      // Network error fetching positions: treat as no data
-      userBins = [];
+    // Every range verdict depends on this. It used to fall back to bin 0, which put every holder out of range.
+    const activeBin = binIdOf(binsData.active_bin_id) ?? binIdOf(pool.active_bin);
+    if (activeBin === null) {
+      return errorSignal(`could not read the active bin of ${poolId}, so whether a position is in range is unknown`);
     }
 
-    const activeBinIds = userBins
-      .filter(b => {
-        const liq = typeof b.userLiquidity === "number"
-          ? b.userLiquidity
-          : typeof b.user_liquidity === "number"
-            ? b.user_liquidity
-            : parseFloat(String(b.userLiquidity ?? b.user_liquidity ?? b.liquidity ?? "0"));
-        return liq > 0;
-      })
-      .map(b => Number(b.binId ?? b.bin_id ?? 0))
-      .filter(id => id > 0)
-      .sort((a, z) => a - z);
+    // Throws when the read failed, which the catch below turns into ERROR.
+    const activeBinIds = await fetchHeldBinIds(wallet, poolId);
 
     const inRange = activeBinIds.length > 0 ? activeBinIds.includes(activeBin) : null;
     const userBinRange = activeBinIds.length > 0
       ? { min: activeBinIds[0], max: activeBinIds[activeBinIds.length - 1], count: activeBinIds.length }
       : null;
 
-    // Compute slippage from bin price vs app price
-    let slippagePct = 0;
-    if (appPool?.tokens?.tokenX?.priceUsd && binsData.bins?.length) {
-      const activeBinData = binsData.bins.find(b => b.bin_id === activeBin);
-      if (activeBinData?.price) {
-        const binPrice = parseFloat(activeBinData.price);
-        const xDec = appPool.tokens.tokenX.decimals;
-        const yDec = appPool.tokens.tokenY.decimals;
-        const scaledPrice = (binPrice / 1e8) * Math.pow(10, xDec - yDec);
-        if (appPool.tokens.tokenX.priceUsd > 0) {
-          slippagePct = Math.abs(scaledPrice - appPool.tokens.tokenX.priceUsd)
-            / appPool.tokens.tokenX.priceUsd * 100;
-        }
-      }
-    }
+    // Slippage: the active bin's price in dollars (Y per X, times Y's own price) against X's market price. Measured
+    // only from figures that were read; otherwise null with the reason, never 0%, which once read as "safe".
+    const slip = measureSlippage(appPool, binsData, activeBin);
 
-    // Determine if rebalance is needed
-    const needsRebalance = inRange === false && tvl >= MIN_TVL_USD && volume >= MIN_VOLUME_USD;
-    const volumeOk = volume >= MIN_VOLUME_USD;
-    const slippageOk = slippagePct <= MAX_SLIPPAGE_PCT;
-
+    // Out of range is said as out of range whatever happens next: with the reason no rebalance is advised, or with the
+    // figures that could not be read.
     let color: SignalColor = "GREEN";
     let action = "HOLD: position in range";
+    let needsRebalance = false;
     if (inRange === null) {
       color = "YELLOW";
-      action = "No position data: cannot determine range";
+      // Only a read that worked reaches here empty; a failed one is ERROR above.
+      action = "No position in this pool";
     } else if (!inRange) {
-      if (!volumeOk || !slippageOk) {
-        color = "YELLOW";
-        action = `Out of range but blocked: ${!volumeOk ? "low volume" : ""}${!slippageOk ? " high slippage" : ""}`.trim();
+      const where = `active bin ${activeBin}, position ${userBinRange?.min}-${userBinRange?.max}`;
+      const unread = [tvl === null ? "TVL" : "", volume === null ? "24h volume" : "", slip.pct === null ? `slippage (${slip.why})` : ""].filter(Boolean);
+      if (unread.length > 0) {
+        color = "ERROR";
+        action = `Out of range (${where}), and the pool's ${unread.join(", ")} could not be read, so whether to rebalance is unknown`;
       } else {
-        color = "RED";
-        action = `REBALANCE: out of range (active bin ${activeBin}, position ${userBinRange?.min}-${userBinRange?.max})`;
+        const usd = (v: number) => `$${Math.round(v).toLocaleString("en-US")}`;
+        const blocks = [
+          (tvl as number) < MIN_TVL_USD ? `low TVL (${usd(tvl as number)}, under ${usd(MIN_TVL_USD)})` : "",
+          (volume as number) < MIN_VOLUME_USD ? `low volume (${usd(volume as number)} in 24h, under ${usd(MIN_VOLUME_USD)})` : "",
+          (slip.pct as number) > MAX_SLIPPAGE_PCT ? `high slippage (${(slip.pct as number).toFixed(2)}%, over ${MAX_SLIPPAGE_PCT}%)` : "",
+        ].filter(Boolean);
+        if (blocks.length > 0) {
+          color = "YELLOW";
+          action = `Out of range; rebalance not advised: ${blocks.join(", ")}`;
+        } else {
+          color = "RED";
+          needsRebalance = true;
+          action = `REBALANCE: out of range (${where})`;
+        }
       }
     }
 
@@ -317,8 +363,9 @@ async function fetchBinGuardianSignal(wallet: string, poolId: string): Promise<B
       active_bin: activeBin,
       user_bin_range: userBinRange,
       in_range: inRange,
-      slippage_pct: parseFloat(slippagePct.toFixed(4)),
-      volume_24h_usd: Math.round(volume),
+      slippage_pct: slip.pct === null ? null : parseFloat(slip.pct.toFixed(4)),
+      tvl_usd: tvl === null ? null : Math.round(tvl),
+      volume_24h_usd: volume === null ? null : Math.round(volume),
       apr_24h_pct: apr,
       pool_id: poolId,
       pair,
@@ -496,27 +543,37 @@ function arbiterDecision(
 ): { decision: ArbiterDecision; reason: string; blockers: string[]; retryAfter: string | null } {
   const blockers: string[] = [];
 
-  // Any ERROR → DEGRADED
-  if (bin.color === "ERROR") blockers.push("bin_guardian: data source unreachable");
+  // Any ERROR → DEGRADED, naming what could not be read so the person is never left guessing.
+  if (bin.color === "ERROR") blockers.push(`bin_guardian: ${bin.raw_action}`);
   if (reserve.color === "ERROR") blockers.push("sbtc_reserve: data source unreachable");
 
   if (blockers.length > 0) {
     return {
       decision: "DEGRADED",
-      reason: `Cannot make decision, ${blockers.length} signal(s) unavailable. Fix data sources before retrying.`,
+      reason: `Cannot make decision, ${blockers.length} signal(s) unavailable (${blockers.join("; ")}). Do not rebalance on this result. Fix data sources before retrying.`,
       blockers,
       retryAfter: null,
     };
   }
 
-  // No rebalance needed → IN_RANGE
-  if (!bin.needs_rebalance) {
+  // In range, or no position: nothing to rebalance.
+  if (bin.in_range !== false) {
     return {
       decision: "IN_RANGE",
       reason: bin.in_range === null
         ? `No HODLMM position found for this wallet on pool ${bin.pool_id}. Deploy liquidity first.`
-        : `Position in range at active bin ${bin.active_bin}. No rebalance needed. APR: ${bin.apr_24h_pct.toFixed(2)}%.`,
+        : `Position in range at active bin ${bin.active_bin}. No rebalance needed. APR: ${bin.apr_24h_pct === null ? "not read" : `${bin.apr_24h_pct.toFixed(2)}%`}.`,
       blockers: [],
+      retryAfter: null,
+    };
+  }
+
+  // Out of range, with every figure read, and a pool gate says not now: said as out of range, with the gate.
+  if (!bin.needs_rebalance) {
+    return {
+      decision: "BLOCKED",
+      reason: `${bin.raw_action}. The position (bins ${bin.user_bin_range?.min ?? "?"}-${bin.user_bin_range?.max ?? "?"}, active bin ${bin.active_bin}) earns no fees until the price returns to it or it is moved.`,
+      blockers: [`bin_guardian: ${bin.raw_action}`],
       retryAfter: null,
     };
   }
@@ -577,7 +634,7 @@ async function runDoctor(): Promise<void> {
   // 3. Bitflow Bins API
   try {
     const data = await fetchJson<BinsResponse>(`${BITFLOW_BASE}/api/quotes/v1/bins/dlmm_1`);
-    checks.push({ name: "Bitflow Bins API", ok: (data.active_bin_id ?? 0) > 0, detail: `active_bin=${data.active_bin_id}, ${data.bins?.length ?? 0} bins` });
+    checks.push({ name: "Bitflow Bins API", ok: binIdOf(data.active_bin_id) !== null, detail: `active_bin=${data.active_bin_id}, ${data.bins?.length ?? 0} bins` });
   } catch (e: unknown) {
     checks.push({ name: "Bitflow Bins API", ok: false, detail: e instanceof Error ? e.message : String(e) });
   }
@@ -730,10 +787,27 @@ async function runArbiter(opts: { wallet: string; pool: string }): Promise<void>
     return;
   }
 
+  const result = await evaluateArbiter(wallet, poolId);
+  console.log(JSON.stringify(result, null, 2));
+
+  if (result.decision === "DEGRADED") process.exit(3);
+  if (result.decision === "BLOCKED") process.exit(1);
+  process.exit(0);
+}
+
+/**
+ * Both signals and the verdict, for a wallet already checked to be a mainnet address. `deps.reserve` is passed
+ * in only by tests, so the position read can be exercised on its own.
+ */
+export async function evaluateArbiter(
+  wallet: string,
+  poolId: string,
+  deps: { reserve?: () => Promise<ReserveSignal> } = {},
+): Promise<ArbiterResult> {
   // Fetch both signals in parallel
   const [binSignal, reserveSignal] = await Promise.all([
     fetchBinGuardianSignal(wallet, poolId),
-    fetchReserveSignal(),
+    (deps.reserve ?? fetchReserveSignal)(),
   ]);
 
   // Run decision gate
@@ -743,7 +817,7 @@ async function runArbiter(opts: { wallet: string; pool: string }): Promise<void>
   const errorCount = [binSignal.color, reserveSignal.color].filter(c => c === "ERROR").length;
   const status: ArbiterResult["status"] = errorCount > 0 ? "degraded" : "ok";
 
-  const result: ArbiterResult = {
+  return {
     status,
     decision,
     reason,
@@ -758,12 +832,6 @@ async function runArbiter(opts: { wallet: string; pool: string }): Promise<void>
     timestamp: new Date().toISOString(),
     error: null,
   };
-
-  console.log(JSON.stringify(result, null, 2));
-
-  if (decision === "DEGRADED") process.exit(3);
-  if (decision === "BLOCKED") process.exit(1);
-  process.exit(0);
 }
 
 // ── CLI ────────────────────────────────────────────────────────────────────────

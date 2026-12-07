@@ -34,7 +34,7 @@ description: "Autonomous yield executor that scans 9 tokens across 4 Stacks DeFi
 
 ### Refusal Conditions (hard gates)
 - PoR signal is RED, YELLOW, or DATA_UNAVAILABLE -> refuse all writes
-- The price gate reads Tenero only (sBTC and STX above zero) -> refuse all writes. Bitflow being unavailable makes the two POOL gates unknown and blocking, but only for an operation that touches a pool: a Zest deploy proceeds with Bitflow down.
+- Prices are reported, never a refusal on their own: a price is used only when Bitflow's pool list and CoinGecko agree within 3%, and without one the dollar figures that need it are null and named. A deposit that must swap first sets the swap's minimum received from each coin's checked price; a dollar coin with none (USDCx, USDh, aeUSDC) is taken at $1 and the swap says so in its description. Today's only swap first routes are USDCx to USDh and USDCx to aeUSDC, so none is refused for a missing price; the refusal for a coin with no checked price that is not a dollar coin applies to no route today. A withdrawal is never refused because a price feed did not answer. Bitflow being unavailable makes the two POOL gates unknown and blocking, but only for an operation that touches a pool: a Zest deploy proceeds with Bitflow down.
 - Cooldown not elapsed (4 hours) -> refuse EVERY write, not only `rebalance`. One timestamp for the whole engine, not one per pool, so rebalancing dlmm_1 also blocks a withdraw from dlmm_4 for four hours. `emergency` is the exception and still runs.
 - Target protocol APY is 0% -> refuse deploy (unless --force)
 - Zest's supply rate could not be read -> refuse a Zest deploy (unless --force). The unreadable rate is left out of `options` rather than listed as 0%, so this is its own rule.
@@ -42,7 +42,8 @@ description: "Autonomous yield executor that scans 9 tokens across 4 Stacks DeFi
   on the result as `economics` and the deploy proceeds. It used to refuse, and that
   was a wealth test rather than a safety gate: solve its formula for capital and it
   is a dollar threshold on the person, since gas and APY are the only other terms.)
-- Insufficient wallet balance for requested token/amount -> refuse deploy
+- Insufficient wallet balance for requested token/amount -> refuse deploy. STX locked in stacking is never counted: the check reads only what can move, runs before any network gate, and the refusal says how much is locked.
+- Wallet balances could not be read -> refuse every write except `emergency`. An unread balance is null in the scan, never 0, and no option is sized from it.
 - Invalid wallet address -> refuse all operations
 - Crypto self-tests (bech32m vectors, P2TR derivation) run in `doctor` ONLY. They are not a gate on `scan` or on any write. `checkReserve` derives a P2TR address on every run, so a self-test failure that THROWS surfaces as `DATA_UNAVAILABLE` and refuses writes; an encoder that is wrong without throwing is not caught. Run `doctor` before trusting a reserve figure.
 - Wrong token for protocol (e.g., sBTC to Granite) -> refuse with correct token info
@@ -71,8 +72,8 @@ description: "Autonomous yield executor that scans 9 tokens across 4 Stacks DeFi
 ### Hermetica
 - Stake USDh via `call_contract` -> `staking-v1-1.stake(amount: uint, affiliate: none)`
 - Unstake via `staking-v1-1.unstake(amount: uint)` -> creates claim in silo
-- Claim USDh via `staking-silo-v1-1.withdraw(claim-id: uint)` after 7-day cooldown
-- If user has sBTC/USDCx but no USDh: generate DLMM swap + stake instructions (both `call_contract`)
+- Claim USDh via `staking-silo-v1-1.withdraw(claim-id: uint)` after this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address)
+- If user has USDCx but no USDh: generate DLMM swap + stake instructions (both `call_contract`). There is no swap first route from sBTC or STX
 - Exchange rate > 1.0 indicates accumulated yield
 
 ### Granite
@@ -94,7 +95,7 @@ When PoR signal is RED or user runs `emergency`:
 1. Skip all Guardian gates (speed > safety checks)
 2. Withdraw HODLMM positions (all pools)
 3. Withdraw Zest supply
-4. Unstake Hermetica sUSDh (note: 7-day claim cooldown)
+4. Unstake Hermetica sUSDh (note: the claim waits this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address))
 5. Withdraw Granite aeUSDC LP
 6. Report: "Emergency exit initiated. All withdrawal instructions generated."
 

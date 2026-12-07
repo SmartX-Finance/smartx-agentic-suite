@@ -1,0 +1,378 @@
+{
+ "read_at": 1796634242,
+ "note": "Read 7 December 2026 at 1796634242 (unix seconds), all three in the same second. Bitflow app pool list trimmed to pool id and token price fields; CoinGecko simple/price batched; Tenero sBTC token answer trimmed to its price fields.",
+ "bitflow": {
+  "nextCursor": null,
+  "hasMore": false,
+  "data": [
+   {
+    "poolId": "dlmm_1",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+      "symbol": "sBTC",
+      "decimals": 8,
+      "priceUsd": 48547.0
+     },
+     "tokenY": {
+      "contract": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+      "symbol": "USDCx",
+      "decimals": 6,
+      "priceUsd": 1.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_5",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     },
+     "tokenY": {
+      "contract": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+      "symbol": "USDCx",
+      "decimals": 6,
+      "priceUsd": 1.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_6",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     },
+     "tokenY": {
+      "contract": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+      "symbol": "sBTC",
+      "decimals": 8,
+      "priceUsd": 48547.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_4",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     },
+     "tokenY": {
+      "contract": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+      "symbol": "USDCx",
+      "decimals": 6,
+      "priceUsd": 1.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_2",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+      "symbol": "sBTC",
+      "decimals": 8,
+      "priceUsd": 48547.0
+     },
+     "tokenY": {
+      "contract": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+      "symbol": "USDCx",
+      "decimals": 6,
+      "priceUsd": 1.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_3",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     },
+     "tokenY": {
+      "contract": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+      "symbol": "USDCx",
+      "decimals": 6,
+      "priceUsd": 1.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_8",
+    "tokens": {
+     "tokenX": {
+      "contract": "SPN5AKG35QZSK2M8GAMR4AFX45659RJHDW353HSG.usdh-token-v1",
+      "symbol": "USDh",
+      "decimals": 8,
+      "priceUsd": 0.992532
+     },
+     "tokenY": {
+      "contract": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+      "symbol": "USDCx",
+      "decimals": 6,
+      "priceUsd": 1.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_9",
+    "tokens": {
+     "tokenX": {
+      "contract": "SP1A27KFY4XERQCCRCARCYD1CC5N7M6688BSYADJ7.zest-token",
+      "symbol": "ZEST",
+      "decimals": 6,
+      "priceUsd": 0.18323703
+     },
+     "tokenY": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_10",
+    "tokens": {
+     "tokenX": {
+      "contract": "SP4SZE494VC2YC5JYG7AYFQ44F5Q4PYV7DVMDPBG.ststx-token",
+      "symbol": "stSTX",
+      "decimals": 6,
+      "priceUsd": 0.260983
+     },
+     "tokenY": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_11",
+    "tokens": {
+     "tokenX": {
+      "contract": "SP1A27KFY4XERQCCRCARCYD1CC5N7M6688BSYADJ7.zest-token",
+      "symbol": "ZEST",
+      "decimals": 6,
+      "priceUsd": 0.18323703
+     },
+     "tokenY": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_12",
+    "tokens": {
+     "tokenX": {
+      "contract": "SP1A27KFY4XERQCCRCARCYD1CC5N7M6688BSYADJ7.zest-token",
+      "symbol": "ZEST",
+      "decimals": 6,
+      "priceUsd": 0.18323703
+     },
+     "tokenY": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_13",
+    "tokens": {
+     "tokenX": {
+      "contract": "SP1AY6K3PQV5MRT6R4S671NWW2FRVPKM0BR162CT6.leo-token",
+      "symbol": "LEO",
+      "decimals": 6,
+      "priceUsd": 4.362e-05
+     },
+     "tokenY": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_14",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     },
+     "tokenY": {
+      "contract": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+      "symbol": "USDCx",
+      "decimals": 6,
+      "priceUsd": 1.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_15",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     },
+     "tokenY": {
+      "contract": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+      "symbol": "sBTC",
+      "decimals": 8,
+      "priceUsd": 48547.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_16",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     },
+     "tokenY": {
+      "contract": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+      "symbol": "sBTC",
+      "decimals": 8,
+      "priceUsd": 48547.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_17",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+      "symbol": "sBTC",
+      "decimals": 8,
+      "priceUsd": 48547.0
+     },
+     "tokenY": {
+      "contract": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+      "symbol": "USDCx",
+      "decimals": 6,
+      "priceUsd": 1.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_18",
+    "tokens": {
+     "tokenX": {
+      "contract": "SP4SZE494VC2YC5JYG7AYFQ44F5Q4PYV7DVMDPBG.stbtc-token",
+      "symbol": "stBTC",
+      "decimals": 8,
+      "priceUsd": 9.68998878
+     },
+     "tokenY": {
+      "contract": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+      "symbol": "sBTC",
+      "decimals": 8,
+      "priceUsd": 48547.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_19",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2",
+      "symbol": "STX",
+      "decimals": 6,
+      "priceUsd": 0.218287
+     },
+     "tokenY": {
+      "contract": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+      "symbol": "USDCx",
+      "decimals": 6,
+      "priceUsd": 1.0
+     }
+    }
+   },
+   {
+    "poolId": "dlmm_20",
+    "tokens": {
+     "tokenX": {
+      "contract": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+      "symbol": "sBTC",
+      "decimals": 8,
+      "priceUsd": 48547.0
+     },
+     "tokenY": {
+      "contract": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+      "symbol": "USDCx",
+      "decimals": 6,
+      "priceUsd": 1.0
+     }
+    }
+   }
+  ]
+ },
+ "coingecko": {
+  "bitcoin": {
+   "usd": 48539,
+   "last_updated_at": 1796634223
+  },
+  "blockstack": {
+   "usd": 0.218683,
+   "last_updated_at": 1796634223
+  },
+  "usdcx-stacks": {
+   "usd": 0.999707,
+   "last_updated_at": 1796634236
+  },
+  "hermetica-usdh": {
+   "usd": 0.987576,
+   "last_updated_at": 1796634236
+  },
+  "stacking-dao": {
+   "usd": 0.261578,
+   "last_updated_at": 1796634236
+  },
+  "zest-protocol": {
+   "usd": 0.090512,
+   "last_updated_at": 1796634236
+  },
+  "leopold": {
+   "usd": 4.392e-05,
+   "last_updated_at": 1796634236
+  }
+ },
+ "tenero_sbtc": {
+  "statusCode": 200,
+  "data": {
+   "address": "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token",
+   "symbol": "sBTC",
+   "decimals": 8,
+   "price_usd": 76302.44513139047,
+   "price": {
+    "current_price": 0
+   },
+   "metrics": {
+    "swaps_7d": 0
+   }
+  }
+ }
+}

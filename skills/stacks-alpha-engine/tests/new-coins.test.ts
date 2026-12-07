@@ -5,14 +5,19 @@
  *
  * Plain version: a wallet holding stSTX, ZEST or LEO used to read as holding none of them, because the engine's
  * balances had six fixed coins. These tests put the three coins in a stubbed wallet and check the scan reads the
- * exact amounts, prices them from Tenero (never pegged), says when a price is missing only if the wallet holds
- * some, and that the record for each coin names the asset the chain defines. The balances read goes to a local
- * stub through HIRO_API; Tenero is the real host, so prices are asserted as present and positive, not as values.
+ * exact amounts, values each only at a price two live sources agree on (never pegged), says when a price is missing
+ * only if the wallet holds some, and that the record for each coin names the asset the chain defines. The balances
+ * read goes to a local stub through HIRO_API; Bitflow and CoinGecko are the real hosts, so a scan's prices are
+ * checked against what that scan says, and the values are checked against the answers of 7 December 2026 in process.
  */
 
 import { describe, expect, test } from "bun:test";
 
-import { teneroQuoteUsd } from "../stacks-alpha-engine.ts";
+import * as engineModule from "../stacks-alpha-engine.ts";
+
+const api = engineModule as unknown as Record<string, Function>;
+const FEEDS = await Bun.file(new URL("../../zbg-yield-scout/tests/fixtures/price-feeds-2026-12-07.json", import.meta.url).pathname).json();
+const NAMES: Record<string, string> = { ststx: "stSTX", zest: "ZEST", leo: "LEO" };
 
 const engine = new URL("../stacks-alpha-engine.ts", import.meta.url).pathname;
 const W = "SP2RGCKAQH0ZZD0WEVB38H128DZ1M2S5V3ST871NF";
@@ -45,18 +50,25 @@ async function scan(tokens: Record<string, string>): Promise<Record<string, any>
 }
 
 describe("a wallet holding the three coins", () => {
-  test("the scan reads each amount exactly, prices it from Tenero, and totals it", async () => {
+  test("the scan reads each amount exactly, values it only at a checked price, and names any coin it could not value", async () => {
     const j = await scan(COINS);
     const b = j.scout.balances;
     expect(b.ststx).toMatchObject({ atomic: "2500000", amount: 2.5 });
     expect(b.zest).toMatchObject({ atomic: "7000000", amount: 7 });
     expect(b.leo).toMatchObject({ atomic: "123456789", amount: 123.456789 });
     for (const k of ["ststx", "zest", "leo"]) {
-      expect(j.scout.available[`price_${k}`], k).toBe(true);
-      expect(j.scout.prices[k], k).toBeGreaterThan(0);
+      // Whatever the two live sources said this run, the scan says the same thing in every field.
+      if (j.scout.available[`price_${k}`]) {
+        expect(j.scout.prices[k], k).toBeGreaterThan(0);
+        expect(b[k].usd, k).toBeGreaterThan(0);
+      } else {
+        expect(j.scout.prices[k], k).toBeNull();
+        expect(b[k].usd, k).toBeNull();
+        expect(j.scout.available.unpriced.join(" | "), k).toContain(`${NAMES[k]}: `);
+      }
     }
     // Never pegged: LEO is about $0.0001, so a $1 peg would read over $100 here.
-    expect(b.leo.usd).toBeLessThan(1);
+    if (b.leo.usd !== null) expect(b.leo.usd).toBeLessThan(1);
     expect(j.rendered_report).toContain("| stSTX   | 2.5");
     expect(j.rendered_report).toContain("| ZEST    | 7");
     expect(j.rendered_report).toContain("| LEO     | 123.456789");
@@ -66,16 +78,20 @@ describe("a wallet holding the three coins", () => {
     const j = await scan({});
     for (const k of ["ststx", "zest", "leo"]) expect(j.scout.balances[k], k).toMatchObject({ atomic: "0", amount: 0, usd: 0 });
     expect(j.scout.available.unavailable.join(" ")).not.toMatch(/stSTX|ZEST|LEO/);
+    expect(j.scout.available.unpriced.join(" ")).not.toMatch(/stSTX|ZEST|LEO/);
   }, 60_000);
 });
 
-describe("one coin's price from a Tenero answer", () => {
-  test("price.current_price first, else price_usd, and anything else is no price", () => {
-    expect(teneroQuoteUsd({ data: { price_usd: 0.000104, price: { current_price: 0.000102728 } } })).toBe(0.000102728);
-    expect(teneroQuoteUsd({ data: { price_usd: 0.2927 } })).toBe(0.2927);
-    for (const body of [null, {}, { data: {} }, { data: { price_usd: 0 } }, { data: { price: { current_price: -1 } } }, { data: { price_usd: "0.29" } }, { data: { price: { current_price: Number.NaN } } }]) {
-      expect(teneroQuoteUsd(body), JSON.stringify(body)).toBe(0);
-    }
+describe("each coin's value from the answers of 7 December 2026", () => {
+  test("stSTX and LEO at the price both sources agree on; ZEST, whose two sources were 102% apart, not valued", () => {
+    const hiro = { stx: { balance: "0", locked: "0" }, fungible_tokens: Object.fromEntries(Object.entries(COINS).map(([k, v]) => [k, { balance: v }])) };
+    const read = api.walletRead(hiro, api.checkedPrices({ body: FEEDS.bitflow }, { body: FEEDS.coingecko }, FEEDS.read_at));
+    // 2.5 stSTX at CoinGecko's $0.261578 (Bitflow $0.260983); 123.456789 LEO at $0.00004392 (Bitflow $0.00004362).
+    expect(read.balances.ststx.usd).toBe(0.65);
+    expect(read.balances.leo.usd).toBe(0.01);
+    expect(read.prices.leo).toBe(4.392e-5);
+    expect(read.balances.zest).toMatchObject({ amount: 7, usd: null });
+    expect(read.available.unpriced).toEqual(["ZEST: Bitflow ($0.18323703) and CoinGecko ($0.090512) are 102.4% apart, not under 3%"]);
   });
 });
 

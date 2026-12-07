@@ -35,12 +35,12 @@ const HIRO_API            = "https://api.mainnet.hiro.so";
 const DEFAULT_POOL_ID        = "dlmm_1";                    // sBTC-USDCx
 const EXIT_COOLDOWN_MS       = 30 * 60 * 1000;              // 30 min between exits
 const OUT_OF_RANGE_GRACE_H   = 2;                            // hours before out-of-range triggers exit
-const MAX_GAS_STX            = 50;                           // max gas spend per exit
 const FETCH_TIMEOUT_MS       = 30_000;
 const STX_ADDRESS_RE         = /^SP[0-9A-Z]{38,39}$/;
 
 // ── State file ──────────────────────────────────────────────────────────────
-const STATE_FILE = join(homedir(), ".hodlmm-emergency-exit-state.json");
+// HOME first, as the bin guardian does: Bun fixes `homedir()` at start, so a test could not move it.
+const STATE_FILE = join(process.env.HOME ?? homedir(), ".hodlmm-emergency-exit-state.json");
 
 interface ExitState {
   last_exit_at:        string | null;
@@ -84,12 +84,13 @@ interface BinInfo {
 interface PoolInfo {
   pool_id:         string;
   active_bin_id:   number;
-  token_x_price:   number;
-  token_x_decimals: number;
-  token_y_decimals: number;
-  volume_24h_usd:  number;
-  liquidity_usd:   number;
-  apr_24h:         number;
+  // Each figure is null when the pool list did not carry it as a number: never a stand-in 0 or a guessed decimals.
+  token_x_price:   number | null;
+  token_x_decimals: number | null;
+  token_y_decimals: number | null;
+  volume_24h_usd:  number | null;
+  liquidity_usd:   number | null;
+  apr_24h:         number | null;
 }
 
 interface PositionCheck {
@@ -112,8 +113,12 @@ interface ExitResult {
     mcp_commands:      McpCommand[];
     cooldown_ok:       boolean;
     cooldown_remaining_min: number;
-    gas_ok:            boolean;
-    gas_estimated_stx: number;
+    /** The network fee rate Hiro gave, in microSTX per byte, or null when it could not be read. */
+    gas_fee_rate_ustx_per_byte: number | null;
+    /** Always null: a rate is not a total, and the total is set when the transaction is built. */
+    gas_estimated_stx: null;
+    /** The fee said in words: the rate read, or that it could not be read. */
+    gas_note:          string;
     pool_id:           string;
     wallet:            string;
     confirm_required:  boolean;
@@ -123,7 +128,8 @@ interface ExitResult {
 }
 
 // ── Fetch helpers ───────────────────────────────────────────────────────────
-async function fetchJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
+/** The response, asking once more on a 429. Throws when the network fails or the timeout passes. */
+async function fetchResponse(url: string, opts: RequestInit = {}): Promise<Response> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -132,32 +138,44 @@ async function fetchJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
       signal: controller.signal,
       headers: { "User-Agent": "bff-skills/hodlmm-emergency-exit", ...(opts.headers ?? {}) },
     });
-    if (res.status === 429) {
-      await new Promise(r => setTimeout(r, 1000));
-      const retry = await fetch(url, {
-        ...opts,
-        headers: { "User-Agent": "bff-skills/hodlmm-emergency-exit", ...(opts.headers ?? {}) },
-      });
-      if (!retry.ok) throw new Error(`HTTP ${retry.status} from ${url} (after retry)`);
-      return retry.json() as Promise<T>;
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
-    return res.json() as Promise<T>;
+    if (res.status !== 429) return res;
+    await new Promise(r => setTimeout(r, 1000));
+    return await fetch(url, {
+      ...opts,
+      headers: { "User-Agent": "bff-skills/hodlmm-emergency-exit", ...(opts.headers ?? {}) },
+    });
   } finally {
     clearTimeout(timeout);
   }
 }
 
+async function fetchJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
+  const res = await fetchResponse(url, opts);
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+  return res.json() as Promise<T>;
+}
+
+/**
+ * A bin id, or null when the value is not one. Strict, as in hodlmm-bin-guardian: `Number()` alone turns
+ * `null` and `""` into bin 0 and `"0x28d"` into 653, real bins that would move the edges of a position.
+ */
+function binIdOf(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isInteger(raw) && raw >= 0 ? raw : null;
+  if (typeof raw === "string" && /^\d+$/.test(raw)) return Number(raw);
+  return null;
+}
+
 // ── Data fetchers ───────────────────────────────────────────────────────────
-async function fetchPoolInfo(poolId: string): Promise<PoolInfo> {
-  interface TokenInfo { symbol?: string; decimals?: number; priceUsd?: number }
+export async function fetchPoolInfo(poolId: string): Promise<PoolInfo> {
+  interface TokenInfo { symbol?: unknown; decimals?: unknown; priceUsd?: unknown }
   interface PoolEntry {
     poolId: string;
     activeBinId?: number;
-    tokens?: TokenInfo[];
-    tvlUsd?: number;
-    volumeUsd1d?: number;
-    apr1d?: number;
+    // Live (7 December 2026): an object, `{tokenX, tokenY}`. An older list form is read too.
+    tokens?: { tokenX?: TokenInfo; tokenY?: TokenInfo } | TokenInfo[] | null;
+    tvlUsd?: unknown;
+    volumeUsd1d?: unknown;
+    apr24h?: unknown;
   }
   interface PoolResponse { data?: PoolEntry[] }
 
@@ -167,60 +185,121 @@ async function fetchPoolInfo(poolId: string): Promise<PoolInfo> {
   if (!pool) throw new Error(`Pool ${poolId} not found in ${pools.length} pools`);
 
   // Fetch active bin from quotes API for accuracy
-  interface BinsResponse { active_bin_id?: number }
+  interface BinsResponse { active_bin_id?: unknown }
   const binsData = await fetchJson<BinsResponse>(`${BITFLOW_HODLMM_API}/api/quotes/v1/bins/${poolId}`);
+  // Every range verdict depends on this. It used to fall back to bin 0, which put every holder out of range.
+  const activeBinId = binIdOf(binsData.active_bin_id) ?? binIdOf(pool.activeBinId);
+  if (activeBinId === null) {
+    throw new Error(`could not read the active bin of ${poolId}, so whether a position is in range is unknown`);
+  }
 
-  const tokenX = pool.tokens?.[0];
-  const tokenY = pool.tokens?.[1];
+  const tokens = pool.tokens;
+  const tokenX = Array.isArray(tokens) ? tokens[0] : tokens?.tokenX;
+  const tokenY = Array.isArray(tokens) ? tokens[1] : tokens?.tokenY;
 
   return {
     pool_id:          poolId,
-    active_bin_id:    binsData.active_bin_id ?? pool.activeBinId ?? 0,
-    token_x_price:    tokenX?.priceUsd ?? 0,
-    token_x_decimals: tokenX?.decimals ?? 8,
-    token_y_decimals: tokenY?.decimals ?? 6,
-    volume_24h_usd:   pool.volumeUsd1d ?? 0,
-    liquidity_usd:    pool.tvlUsd ?? 0,
-    apr_24h:          pool.apr1d ?? 0,
+    active_bin_id:    activeBinId,
+    token_x_price:    positiveNumber(tokenX?.priceUsd),
+    token_x_decimals: decimalsOf(tokenX?.decimals),
+    token_y_decimals: decimalsOf(tokenY?.decimals),
+    volume_24h_usd:   finiteNumber(pool.volumeUsd1d),
+    liquidity_usd:    finiteNumber(pool.tvlUsd),
+    apr_24h:          finiteNumber(pool.apr24h),
   };
 }
 
-async function fetchUserBins(wallet: string, poolId: string): Promise<BinInfo[]> {
-  interface BinResponse {
-    bin_id?: number;
-    user_liquidity?: number;
-    liquidityShares?: number;
-    amount?: number;
-  }
-  interface PositionResponse {
-    bins?: BinResponse[];
-    position_bins?: BinResponse[];
-    positions?: { bins?: BinResponse[] };
-    data?: BinResponse[];
-  }
-
-  let data: PositionResponse;
-  try {
-    data = await fetchJson<PositionResponse>(
-      `${BITFLOW_HODLMM_API}/api/app/v1/users/${wallet}/positions/${poolId}/bins`
-    );
-  } catch {
-    return []; // No position = empty
-  }
-
-  const raw = data.bins ?? data.position_bins ?? data.positions?.bins ?? data.data ?? [];
-  return raw
-    .filter(b => (b.user_liquidity ?? b.liquidityShares ?? b.amount ?? 0) > 0)
-    .map(b => ({
-      bin_id:         b.bin_id ?? 0,
-      user_liquidity: b.user_liquidity ?? b.liquidityShares ?? b.amount ?? 0,
-    }));
+/** A number as sent, or null. A string, NaN or a missing field is not read, so it is never a figure. */
+function finiteNumber(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+function positiveNumber(v: unknown): number | null {
+  const n = finiteNumber(v);
+  return n !== null && n > 0 ? n : null;
+}
+function decimalsOf(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 18 ? v : null;
 }
 
-async function fetchGasFee(): Promise<number> {
-  interface FeeResponse { fee?: number }
-  const data = await fetchJson<FeeResponse>(`${HIRO_API}/v2/fees/transfer`);
-  return (data.fee ?? 200) / 1e6; // Convert to STX
+/** The pool line the doctor prints: each figure as read, or "not read". */
+export function describePool(pool: PoolInfo): string {
+  const tvl = pool.liquidity_usd === null ? "TVL not read" : `TVL=$${pool.liquidity_usd.toFixed(0)}`;
+  const apr = pool.apr_24h === null ? "APR not read" : `APR=${pool.apr_24h.toFixed(1)}%`;
+  return `${pool.pool_id} active_bin=${pool.active_bin_id}, ${tvl}, ${apr}`;
+}
+
+/**
+ * The bins this wallet holds liquidity in. An empty list ONLY when the read worked and found nothing: the
+ * endpoint's own 404 saying the wallet has no bins here, or bins that all read zero.
+ *
+ * Every other answer throws, so the caller reports that the position could not be read. A failed read used to
+ * return an empty list, and an empty list is "No HODLMM position found" and HOLD: a holder whose read timed out
+ * was told they hold nothing, with a calm verdict.
+ */
+async function fetchUserBins(wallet: string, poolId: string): Promise<BinInfo[]> {
+  const unread = (why: string) => new Error(`could not read this wallet's position in ${poolId}: ${why}`);
+
+  let res: Response;
+  try {
+    res = await fetchResponse(`${BITFLOW_HODLMM_API}/api/app/v1/users/${wallet}/positions/${poolId}/bins`);
+  } catch (e: unknown) {
+    throw unread(e instanceof Error ? e.message : String(e));
+  }
+  if (res.status === 404) {
+    const body = await res.text().catch(() => "");
+    if (/no pool bins/i.test(body)) return [];
+    throw unread("the endpoint answered 404 without saying this wallet has no bins here");
+  }
+  if (!res.ok) throw unread(`HTTP ${res.status} from the positions endpoint`);
+
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    throw unread("the positions endpoint did not answer in JSON");
+  }
+  const d = typeof data === "object" && data !== null ? data as Record<string, unknown> : {};
+  const nested = typeof d.positions === "object" && d.positions !== null ? (d.positions as Record<string, unknown>).bins : undefined;
+  const raw = [d.bins, d.position_bins, nested, d.data].find(Array.isArray) as unknown[] | undefined;
+  if (!raw) throw unread("the positions endpoint answered in a shape this skill does not recognise");
+
+  const bins = raw.map((b) => {
+    const r = typeof b === "object" && b !== null ? b as Record<string, unknown> : {};
+    // Both spellings: the live endpoint sends `userLiquidity`, and reading only the old name read every bin as zero.
+    const v = r.userLiquidity ?? r.user_liquidity;
+    const liquidity = typeof v === "number" ? v
+      : typeof v === "string" && v.trim() !== "" ? Number(v)
+      : NaN;
+    return { id: binIdOf(r.bin_id), liquidity: Number.isFinite(liquidity) ? liquidity : null };
+  });
+  // Live data carries a figure on every bin, zero included, so a bin without one is a renamed or reshaped field.
+  if (bins.some((b) => b.liquidity === null)) throw unread("a bin carried no liquidity figure this skill can read");
+  // No holding is below zero. Filtered as "not above zero" it read as an empty bin, and a wallet as holding nothing.
+  if (bins.some((b) => (b.liquidity as number) < 0)) throw unread("a bin carried a negative liquidity figure, which no holding can have");
+  const held = bins.filter((b) => (b.liquidity as number) > 0);
+  if (held.some((b) => b.id === null)) throw unread("a bin holding liquidity carried no id this skill can read");
+  return held.map((b) => ({ bin_id: b.id as number, user_liquidity: b.liquidity as number }));
+}
+
+/**
+ * The network fee rate in microSTX per byte, or null when it could not be read. `/v2/fees/transfer` answers with a
+ * bare number (1 on 7 December 2026); it was read as an object with a `fee` field, which it never has, so every exit
+ * reported a 200 microSTX default as its gas. A rate is not a total: the total is set when the transaction is built.
+ */
+export async function fetchFeeRate(): Promise<number | null> {
+  try {
+    const rate = await fetchJson<unknown>(`${HIRO_API}/v2/fees/transfer`);
+    return typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? rate : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The fee in words, for the person and for MB: the rate read, or that it could not be read. */
+function feeNote(rate: number | null): string {
+  return rate === null
+    ? "The network fee rate could not be read. The fee is set when the withdrawal is built and is shown in the wallet before signing."
+    : `Network fee rate ${rate} microSTX per byte. The total fee is not estimated here: it is set when the withdrawal is built and is shown in the wallet before signing.`;
 }
 
 // ── Position analysis ───────────────────────────────────────────────────────
@@ -237,9 +316,9 @@ async function checkPosition(wallet: string, poolId: string): Promise<PositionCh
   }
 
   const binIds = userBins.map(b => b.bin_id);
-  const minBin = Math.min(...binIds);
-  const maxBin = Math.max(...binIds);
-  const inRange = pool.active_bin_id >= minBin && pool.active_bin_id <= maxBin;
+  // In range means liquidity in the active bin, the only bin that earns fees. An active bin between the lowest and
+  // highest held bins, in a gap holding nothing, was called in range and "Position safe".
+  const inRange = binIds.includes(pool.active_bin_id);
 
   return {
     has_position: true,
@@ -281,6 +360,9 @@ function makeDecision(
 
   // GREEN but out of range for too long → EXIT
   if (position.in_range === false) {
+    const held = position.user_bins;
+    const inGap = held.length > 0 && position.active_bin > Math.min(...held) && position.active_bin < Math.max(...held);
+    const where = inGap ? "Active bin in a gap between your bins, where you hold nothing, so no fees are earned" : "Bins out of range";
     const oorSince = state.out_of_range_since
       ? new Date(state.out_of_range_since).getTime()
       : Date.now();
@@ -289,13 +371,13 @@ function makeDecision(
     if (oorHours >= OUT_OF_RANGE_GRACE_H) {
       return {
         decision: "EXIT",
-        reason: `Bins out of range for ${oorHours.toFixed(1)}h (>${OUT_OF_RANGE_GRACE_H}h grace). Active bin: ${position.active_bin}, your bins: [${position.user_bins.join(", ")}].`,
+        reason: `${where} for ${oorHours.toFixed(1)}h (>${OUT_OF_RANGE_GRACE_H}h grace). Active bin: ${position.active_bin}, your bins: [${position.user_bins.join(", ")}].`,
       };
     }
 
     return {
       decision: "WARN",
-      reason: `Bins out of range for ${oorHours.toFixed(1)}h (grace: ${OUT_OF_RANGE_GRACE_H}h). Monitoring.`,
+      reason: `${where} for ${oorHours.toFixed(1)}h (grace: ${OUT_OF_RANGE_GRACE_H}h). Monitoring.`,
     };
   }
 
@@ -342,8 +424,12 @@ export async function evaluateExit(opts: {
   wallet: string;
   poolId?: string;
   confirm?: boolean;
-}): Promise<ExitResult> {
+}, deps: {
+  /** The reserve audit. Passed in only by tests, so the position read can be exercised on its own. */
+  audit?: () => Promise<AuditResult>;
+} = {}): Promise<ExitResult> {
   const { wallet, poolId = DEFAULT_POOL_ID, confirm = false } = opts;
+  const runReserveAudit = deps.audit ?? (() => runAudit());
 
   if (!STX_ADDRESS_RE.test(wallet)) {
     return errorResult("INVALID_ADDRESS", `Invalid STX address: ${wallet}`, poolId, wallet);
@@ -353,7 +439,7 @@ export async function evaluateExit(opts: {
 
   try {
     // Step 1: Reserve audit
-    const audit = await runAudit();
+    const audit = await runReserveAudit();
 
     // Step 2: Position check
     const position = await checkPosition(wallet, poolId);
@@ -373,8 +459,9 @@ export async function evaluateExit(opts: {
     // Step 4: Safety gates for EXIT
     const refusalReasons: string[] = [];
     const cooldown = checkCooldown(state);
-    let gasFee = 0;
-    let gasOk = true;
+    // Read only for an exit that would build a withdrawal. A rate that cannot be read is said, and never blocks the
+    // way out: the wallet shows the fee before anything is signed.
+    let feeRate: number | null = null;
 
     if (decision === "EXIT" && position.has_position) {
       // Cooldown check
@@ -382,12 +469,7 @@ export async function evaluateExit(opts: {
         refusalReasons.push(`Exit cooldown active (${cooldown.remaining_min} min remaining)`);
       }
 
-      // Gas check
-      gasFee = await fetchGasFee();
-      if (gasFee > MAX_GAS_STX) {
-        gasOk = false;
-        refusalReasons.push(`Gas fee ${gasFee.toFixed(4)} STX exceeds ${MAX_GAS_STX} STX cap`);
-      }
+      feeRate = await fetchFeeRate();
 
       // Confirm gate
       if (!confirm) {
@@ -421,6 +503,8 @@ export async function evaluateExit(opts: {
     const blocked = decision === "EXIT" && refusalReasons.length > 0;
     const actionText = blocked
       ? `EXIT BLOCKED: ${refusalReasons.join("; ")}`
+      : decision === "EXIT" && !position.has_position
+        ? `EXIT, nothing to withdraw: ${reason}. This wallet holds no liquidity in ${poolId}, so no withdrawal is built. Do not add liquidity while this holds.`
       : decision === "EXIT"
         ? `[CRITICAL] HODLMM Exit Triggered: ${reason}`
         : decision === "WARN"
@@ -439,11 +523,12 @@ export async function evaluateExit(opts: {
         mcp_commands:         mcpCommands,
         cooldown_ok:          cooldown.ok,
         cooldown_remaining_min: cooldown.remaining_min,
-        gas_ok:               gasOk,
-        gas_estimated_stx:    gasFee,
+        gas_fee_rate_ustx_per_byte: feeRate,
+        gas_estimated_stx:    null,
+        gas_note:             decision === "EXIT" && position.has_position ? feeNote(feeRate) : "No withdrawal to build, so no fee was read.",
         pool_id:              poolId,
         wallet,
-        confirm_required:     decision === "EXIT" && !confirm,
+        confirm_required:     decision === "EXIT" && position.has_position && !confirm,
         out_of_range_hours:   oorHours,
       },
       error: null,
@@ -458,13 +543,14 @@ function errorResult(code: string, message: string, poolId: string, wallet: stri
   return {
     status:   "error",
     decision: "EXIT",
-    action:   `[CRITICAL] HODLMM Exit Triggered: ${code}, ${message}. Treat as EXIT: do not proceed with HODLMM operations.`,
+    // The manual's wording. "Exit Triggered" was false here: nothing was measured, so nothing triggered.
+    action:   `ERROR, ${code}: ${message}. Treat as EXIT: do not proceed with HODLMM operations.`,
     data: {
       reserve_audit: null, position_check: null,
       exit_reason: `${code}: ${message}`,
       refusal_reasons: [], mcp_commands: [],
       cooldown_ok: false, cooldown_remaining_min: 0,
-      gas_ok: false, gas_estimated_stx: 0,
+      gas_fee_rate_ustx_per_byte: null, gas_estimated_stx: null, gas_note: "Nothing was built, so no fee was read.",
       pool_id: poolId, wallet,
       confirm_required: false, out_of_range_hours: null,
     },
@@ -496,7 +582,7 @@ async function runDoctor(): Promise<void> {
     checks.push({
       name: "Bitflow HODLMM Pool API",
       ok:   pool.active_bin_id > 0,
-      detail: `${DEFAULT_POOL_ID} active_bin=${pool.active_bin_id}, TVL=$${pool.liquidity_usd.toFixed(0)}, APR=${pool.apr_24h.toFixed(1)}%`,
+      detail: describePool(pool),
     });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -505,11 +591,11 @@ async function runDoctor(): Promise<void> {
 
   // 3. Hiro fees API
   try {
-    const fee = await fetchGasFee();
+    const rate = await fetchFeeRate();
     checks.push({
       name: "Hiro Stacks Fees API",
-      ok:   fee > 0,
-      detail: `${fee.toFixed(6)} STX estimated`,
+      ok:   rate !== null,
+      detail: rate === null ? "the fee rate could not be read" : `fee rate ${rate} microSTX per byte`,
     });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);

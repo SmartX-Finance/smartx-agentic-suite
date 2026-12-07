@@ -41,7 +41,7 @@ Every yield option gets a YTG ratio: `7-day projected yield / gas cost`. Below 3
 | Tier | Description | Example |
 |------|-------------|---------|
 | Deploy Now | Hold the token, one tx | sBTC -> Zest supply |
-| Swap First | Bitflow swap, then deploy | sBTC -> USDh -> Hermetica stake |
+| Swap First | Bitflow swap, then deploy | USDCx -> USDh -> Hermetica stake |
 | Acquire to Unlock | Don't have the token | Need aeUSDC for Granite LP |
 
 ## Why agents need it
@@ -57,7 +57,7 @@ No other skill covers all 4 Stacks DeFi protocols with working read and write pa
 - **Zest USDh borrow** (leveraged-yield leg): [`0x2b465aae`](https://explorer.hiro.so/txid/0x2b465aae05812d25e4f52799b5f2882b21ca411d892359aba5157dba85d1162a?chain=mainnet), 50M µUSDh borrowed against sBTC collateral via `v0-4-market.borrow`
 - **Zest USDh repay**: [`0xd3b46ae7`](https://explorer.hiro.so/txid/0xd3b46ae74b666af2e06a765d29e30bd2b0341507266827a2140cc4d9e6053fba?chain=mainnet), full 50M µUSDh debt cleared via `v0-4-market.repay`
 - **Granite redeem** (with corrected 3-PC shape from commit `3c12b0f`): [`0xd4aa0c4e`](https://explorer.hiro.so/txid/0xd4aa0c4ed51b0951e91bb6680e44bc01da36722525fa7b28c39d98219e3eeba9?chain=mainnet), 4,936,276 lp-token burned → 4,999,538 aeUSDC (ratio 1.0128)
-- **Hermetica unstake**: [`0x7834cd32`](https://explorer.hiro.so/txid/0x7834cd325b986f2db2275b3fe867ca094c3c375d67a77d7f5fb3858d0f94eaad?chain=mainnet), 408,500,348 sUSDh burned → 5.007 USDh in silo claim 2157 (7-day cooldown; exchange ratio 1.2257)
+- **Hermetica unstake**: [`0x7834cd32`](https://explorer.hiro.so/txid/0x7834cd325b986f2db2275b3fe867ca094c3c375d67a77d7f5fb3858d0f94eaad?chain=mainnet), 408,500,348 sUSDh burned → 5.007 USDh in silo claim 2157 (exchange ratio 1.2257)
 
 ### Historical references
 
@@ -78,10 +78,10 @@ No other skill covers all 4 Stacks DeFi protocols with working read and write pa
 ```
 deploy zest --token sbtc             # supply collateral
 borrow zest --token usdh             # take debt (~7% APR)
-deploy hermetica --token usdh        # stake for ~40% APY
-# ---- earning ~33% positive carry while sBTC exposure preserved ----
-withdraw hermetica                   # unstake sUSDh → 7-day silo claim
-# ---- wait 7 days ----
+deploy hermetica --token usdh        # stake: about 7% a year, measured December 2026
+# ---- earning the stake yield minus the borrow rate, sBTC exposure preserved ----
+withdraw hermetica                   # unstake sUSDh → silo claim
+# ---- wait this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address) ----
 repay zest --token usdh              # close debt
 withdraw zest                        # recover sBTC
 ```
@@ -119,7 +119,7 @@ withdraw zest                        # recover sBTC
 
 ## HODLMM integration
 
-The 16 HODLMM pools it knows are scanned with YTG ratios per pool. Reads user positions via `get-user-bins`, `get-overall-balance`, `get-active-bin-id`. Calculates break prices via DLMM Core `get-bin-price`. Generates `add-liquidity-simple` and `withdraw-liquidity-simple` instructions.
+The 16 HODLMM pools it knows are scanned with YTG ratios per pool. Reads user positions via `get-user-bins`, `get-overall-balance`, `get-active-bin-id`. Calculates break prices via DLMM Core `get-bin-price`, in dollars only from a held pool that prices sBTC in dollars (today the sBTC/USDCx pools), and names that pool. Generates `add-liquidity-simple` and `withdraw-liquidity-simple` instructions.
 
 The wallet's shares are read first, so a pool it does not hold costs one read. A pool whose read fails or throws is listed in `positions.hodlmm.unread`, shown as UNKNOWN and makes the scan `degraded`: it is never reported as no position, and an emergency exit says its withdraw may be missing.
 
@@ -133,7 +133,7 @@ bin held 12,732.136661 STX and 245.048228 USDCx, so a fee free pair was 51.95767
 | Source | Data |
 |--------|------|
 | Hiro Stacks API | STX + 5 FT balances, contract reads |
-| Tenero API | sBTC/STX prices |
+| Bitflow App API and CoinGecko | Dollar prices, used only when the two agree within 3% |
 | Bitflow HODLMM API | Pool APR, TVL, volume |
 | mempool.space | BTC balance at signer P2TR address |
 | Zest v2 Vault | Supply position, utilization |
@@ -146,8 +146,8 @@ bin held 12,732.136661 STX and 245.048228 USDCx, so a fee free pair was 51.95767
 ## Known constraints
 
 1. **Granite borrower path blocked**: `add-collateral` needs `trait_reference`. Uses LP deposit (aeUSDC supply) instead.
-2. **Hermetica minting blocked**: `request-mint` needs 4x `trait_reference`. Workaround: Bitflow swap sBTC -> USDh, then stake.
-3. **Hermetica 7-day cooldown**: unstaking creates a claim in staking-silo-v1-1.
+2. **Hermetica minting blocked**: `request-mint` needs 4x `trait_reference`. Workaround: Bitflow swap USDCx -> USDh, then stake (the engine has no swap first route from sBTC).
+3. **Hermetica cooldown**: unstaking creates a claim in staking-silo-v1-1, collectable after this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address).
 4. **Non-atomic multi-step**: swap-then-deploy = 2 txs. Capital safe in wallet if tx 2 fails.
 5. **Signer rotation**: ratio < 50% flagged DATA_UNAVAILABLE (not false RED).
 6. **YTG never blocks**: it reports the ratio and the deploy proceeds. It used to refuse below 3x, which was a wealth test wearing a safety label, and it was removed.
@@ -233,7 +233,7 @@ PR #196 was closed because of a **fundamental Granite bug**: the LP pool accepts
 
 - [x] Yes: eligible for the HODLMM bonus
 
-The 16 HODLMM pools it knows are scanned with YTG ratios per pool. Reads user positions via `get-user-bins`, `get-overall-balance`, `get-active-bin-id`. Calculates break prices via DLMM Core `get-bin-price`. Generates `add-liquidity-simple` and `withdraw-liquidity-simple` instructions. Rebalance with 4h cooldown.
+The 16 HODLMM pools it knows are scanned with YTG ratios per pool. Reads user positions via `get-user-bins`, `get-overall-balance`, `get-active-bin-id`. Calculates break prices via DLMM Core `get-bin-price`, in dollars only from a held pool that prices sBTC in dollars (today the sBTC/USDCx pools), and names that pool. Generates `add-liquidity-simple` and `withdraw-liquidity-simple` instructions. Rebalance with 4h cooldown.
 
 | Pool | Pair | Scanned |
 |------|------|---------|
@@ -300,7 +300,7 @@ description: "Autonomous yield..."  # ✓ present
     { "name": "BIP-350 Bech32m Test Vectors", "ok": true, "detail": "1 vectors passed" },
     { "name": "P2TR Derivation Self-Test", "ok": true, "detail": "G point -> tweaked P2TR pass" },
     { "name": "Hiro Stacks API", "ok": true, "detail": "tip: 7495903, burn: 943913" },
-    { "name": "Tenero Price Oracle", "ok": true, "detail": "sBTC: $70081.71" },
+    { "name": "Checked prices (Bitflow and CoinGecko agree)", "ok": true, "detail": "sBTC: $70081.71" },
     { "name": "Bitflow HODLMM API", "ok": true, "detail": "8 pools" },
     { "name": "mempool.space", "ok": true, "detail": "3 sat/vB" },
     { "name": "sBTC Proof of Reserve", "ok": true, "detail": "GREEN, ratio 1, 4071.27 BTC backing 4071.27 sBTC" },
@@ -363,7 +363,7 @@ _YTG = Yield-to-Gas ratio (7d projected yield / gas cost to enter). Below 3x mea
 ### Swap first, then deploy
 | # | Protocol | Pool | Token | APY | YTG | Swap | Note |
 |---|----------|------|-------|----:|----:|------|------|
-| 1 | Hermetica | USDh Staking (sUSDh) | USDh | ~43% | 6.33x | Swap sBTC -> USDh on Bitflow | 7-day unstake cooldown |
+| 1 | Hermetica | USDh Staking (sUSDh) | USDh | ~7% | **~1x** | Swap USDCx -> USDh on Bitflow | Unstaking waits 7 days for this wallet, read from Hermetica. |
 | 2 | Granite | aeUSDC Lending LP | aeUSDC | 3% | **0.5x** | Swap USDCx -> aeUSDC | Unprofitable at current capital |
 
 ## 5. Verdict
@@ -373,7 +373,9 @@ _YTG = Yield-to-Gas ratio (7d projected yield / gas cost to enter). Below 3x mea
 **YTG verdict:** 5 options where a week of yield comfortably clears the entry fee, 4 where it does not. Both are shown; neither is blocked.
 
 ## 6. Break Prices
-| HODLMM range exit (low) | **$63,600** | Current: $70,082 | HODLMM range exit (high) | **$79,242** |
+| HODLMM range exit (low, sBTC-USDCx-10bps) | **$63,600** | Current: $70,082 | HODLMM range exit (high, sBTC-USDCx-10bps) | **$79,242** |
+
+sBTC at $70,082 is inside your sBTC-USDCx-10bps range: $6,482 above the low exit, $9,160 below the high exit.
 
 ## 7. Safety Gates: All PASS (PoR GREEN, slippage 0.35%, volume $285K, gas 0.02 STX)
 </details>
@@ -460,13 +462,14 @@ Specialized agents providing services to other agents, with micropayments settli
 - **4h rebalance cooldown**: prevents gas-burning churn
 - **Guardian divergence cap 0.5%** (HODLMM pool-vs-market price), **volume floor $10K, gas cap 50 STX**
 - **Swap slippage budget**: 0.5% for stable→stable pairs (USDCx↔aeUSDC, USDCx↔USDh), 3% for volatile pairs (sBTC↔USDCx). Independent of guardian divergence gate (different pools).
+- **Swap minimum from checked prices**: The minimum received takes each coin at its checked price, so 1,000 USDCx into USDh checked at $0.9866 must bring at least about 1,008.5 USDh at 0.5%, not 995. A dollar coin with no checked price (USDCx, USDh, aeUSDC; aeUSDC never has one) is taken at $1, and the swap's own description says so. The minimum is never above what the prices used imply less the slippage. The only swap first routes today are USDCx to USDh (Hermetica) and USDCx to aeUSDC (Granite), all dollar coins, so no swap first deposit is refused for a missing price; the refusal for a coin with no checked price that is not a dollar coin applies to no route today. An amount too small to set a minimum at all is refused as too small.
 - **No private keys**: engine outputs instructions, MCP runtime executes
 
 ## Known constraints or edge cases
 
 1. **Granite borrower path blocked**: `add-collateral` needs `trait_reference`. Engine uses LP deposit (aeUSDC supply) instead.
-2. **Hermetica minting blocked**: `request-mint` needs 4x `trait_reference`. Workaround: Bitflow swap sBTC -> USDh, then stake.
-3. **Hermetica 7-day cooldown**: unstaking creates a claim. USDh available after cooldown via `silo-v1-1.withdraw(claim-id)`.
+2. **Hermetica minting blocked**: `request-mint` needs 4x `trait_reference`. Workaround: Bitflow swap USDCx -> USDh, then stake (the engine has no swap first route from sBTC).
+3. **Hermetica cooldown**: unstaking creates a claim. USDh available after this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address) via `silo-v1-1.withdraw(claim-id)`.
 4. **Non-atomic multi-step**: swap-then-deploy = 2 txs. Capital safe in wallet if tx 2 fails.
 5. **Signer rotation**: ratio < 50% flagged DATA_UNAVAILABLE (not false RED).
 6. **Wallet with no DeFi tokens**: shows "acquire to unlock" tier with instructions for each token.

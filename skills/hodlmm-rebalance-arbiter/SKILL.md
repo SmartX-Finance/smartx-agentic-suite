@@ -28,6 +28,8 @@ It evaluates the same dimensions as hodlmm-bin-guardian and sbtc-proof-of-reserv
 | Any RED | **BLOCKED**: specific reason provided |
 | Any ERROR | **DEGRADED**: fix data sources first |
 | Bins in range | **IN_RANGE**, no rebalance needed |
+| Out of range, a pool gate fails (TVL or volume under $10,000, slippage over 0.5%) | **BLOCKED**: out of range, rebalance not advised, with the gate named |
+| Out of range, pool TVL, volume or price unread | **DEGRADED**: out of range, and what could not be read is named |
 
 The skill does NOT execute transactions. It outputs a verdict with evidence so the LP (or a future executor skill) can act with confidence.
 
@@ -82,6 +84,8 @@ Stacks mainnet address (SP...) to check bin positions for. The arbiter needs to 
 HODLMM pool ID to evaluate.
 
 ## Output contract
+
+In `bin_guardian`, `slippage_pct`, `tvl_usd`, `volume_24h_usd` and `apr_24h_pct` are `null` when they could not be read, never 0.
 
 ```json
 {

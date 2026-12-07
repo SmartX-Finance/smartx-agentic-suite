@@ -15,7 +15,7 @@ metadata:
 
 ## What it does
 
-Cross-protocol yield executor covering **all 4 major Stacks DeFi protocols**: Zest v2, Hermetica, Granite, and HODLMM (Bitflow DLMM). Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO, priced from Tenero and never pegged) across the wallet, reads positions and live yields from all 4 protocols, maps yield opportunities into 3 tiers (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios**, verifies sBTC reserve integrity via BIP-341 P2TR derivation, checks 5 market safety gates and reports Yield-to-Gas economics without blocking on them, then executes deploy/withdraw/rebalance/migrate/emergency operations. Every write runs a mandatory safety pipeline: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
+Cross-protocol yield executor covering **all 4 major Stacks DeFi protocols**: Zest v2, Hermetica, Granite, and HODLMM (Bitflow DLMM). Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO; each valued only at a price two live sources agree on, never pegged) across the wallet, reads positions and live yields from all 4 protocols, maps yield opportunities into 3 tiers (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios**, verifies sBTC reserve integrity via BIP-341 P2TR derivation, checks 5 market safety gates and reports Yield-to-Gas economics without blocking on them, then executes deploy/withdraw/rebalance/migrate/emergency operations. Every write runs a mandatory safety pipeline: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
 
 **Protocol coverage:**
 
@@ -46,7 +46,7 @@ No other skill covers all 4 Stacks DeFi protocols with working read AND write pa
 - **Zest USDh borrow**: [`0x2b465aae…`](https://explorer.hiro.so/txid/0x2b465aae05812d25e4f52799b5f2882b21ca411d892359aba5157dba85d1162a?chain=mainnet), 50M µUSDh borrowed against sBTC collateral via `v0-4-market.borrow`
 - **Zest USDh repay**: [`0xd3b46ae7…`](https://explorer.hiro.so/txid/0xd3b46ae74b666af2e06a765d29e30bd2b0341507266827a2140cc4d9e6053fba?chain=mainnet), full 50M µUSDh debt cleared via `v0-4-market.repay`
 - **Hermetica staking**: USDh stake via `staking-v1-1.stake`, [`e8b2213d...`](https://explorer.hiro.so/txid/e8b2213d39faf2e9ccfe52bc3cbe33885303aa01c63f93badd3e8a41900a2ecf?chain=mainnet) (block 7,512,730)
-- **Hermetica unstake**: sUSDh → 7-day silo claim via `staking-v1-1.unstake`, [`0x7834cd32…`](https://explorer.hiro.so/txid/0x7834cd325b986f2db2275b3fe867ca094c3c375d67a77d7f5fb3858d0f94eaad?chain=mainnet), 408,500,348 sUSDh burned → 5.007 USDh in silo claim 2157 (ratio 1.2257, block 7,703,650)
+- **Hermetica unstake**: sUSDh → silo claim via `staking-v1-1.unstake`, [`0x7834cd32…`](https://explorer.hiro.so/txid/0x7834cd325b986f2db2275b3fe867ca094c3c375d67a77d7f5fb3858d0f94eaad?chain=mainnet), 408,500,348 sUSDh burned → 5.007 USDh in silo claim 2157 (ratio 1.2257, block 7,703,650)
 - **Granite aeUSDC deposit**: `liquidity-provider-v1.deposit`, [`205bf3f1...`](https://explorer.hiro.so/txid/205bf3f135c5f1cddd8323c1a1a054f3a63ac81904c4244a763b0ce4b26c3352?chain=mainnet) (block 7,512,722)
 - **Granite redeem** (with corrected 3-PC shape): [`0xd4aa0c4e…`](https://explorer.hiro.so/txid/0xd4aa0c4ed51b0951e91bb6680e44bc01da36722525fa7b28c39d98219e3eeba9?chain=mainnet), 4,936,276 lp-token burned → 4,999,538 aeUSDC (ratio 1.0128)
 - **HODLMM add-liquidity**: [`f2ffb41e...`](https://explorer.hiro.so/txid/f2ffb41e1f29a5c5ee5fa0df628a700e21bf14a4aabbd334b5f49b98bab9e315?chain=mainnet), dlmm-liquidity-router (block 7,423,687)
@@ -59,18 +59,18 @@ A composition of Zest supply + Zest borrow + Hermetica stake unlocks positive-ca
 # ---- enter position ----
 deploy   --protocol zest       --token sbtc --amount <collateral_sats>         # supply sBTC to Zest
 borrow   --protocol zest       --token usdh --amount <debt_micro_usdh>         # take USDh debt (~7% APR)
-deploy   --protocol hermetica  --token usdh --amount <debt_micro_usdh>         # stake for 40% APY
+deploy   --protocol hermetica  --token usdh --amount <debt_micro_usdh>         # stake: about 7% a year, measured December 2026
 
-# ---- earning ~33% positive carry on debt_micro_usdh while sBTC exposure preserved ----
+# ---- earning the stake yield minus the borrow rate on debt_micro_usdh, sBTC exposure preserved ----
 
 # ---- exit position ----
-withdraw --protocol hermetica                                                  # unstake sUSDh → creates 7-day silo claim
-# ... wait 7 days, then claim via staking-silo-v1-1.withdraw(claim-id) ...
+withdraw --protocol hermetica                                                  # unstake sUSDh → creates a silo claim
+# ... wait this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address), then claim via staking-silo-v1-1.withdraw(claim-id) ...
 repay    --protocol zest       --token usdh --amount <principal_plus_interest> # close the debt
 withdraw --protocol zest                                                       # recover sBTC collateral
 ```
 
-**Economic rationale:** Hermetica USDh stake APY (~40% per live scan) − Zest USDh borrow APR (~7%) = **~33% positive carry** on the borrowed amount, with sBTC price exposure retained on-chain. Each leg independently validated on mainnet; full cycle intentionally not atomic: if any leg fails, capital sits safely in wallet between legs.
+**Economic rationale:** the carry is the Hermetica stake yield minus the Zest USDh borrow rate, on the borrowed amount, with sBTC price exposure retained on-chain. Measured as the exchange rate's growth since staking-v1-1 was funded, the stake yielded about 7% a year in December 2026, so read both rates on the scan before assuming the carry is positive. Each leg independently validated on mainnet; full cycle intentionally not atomic: if any leg fails, capital sits safely in wallet between legs.
 
 ## Safety notes
 
@@ -94,7 +94,7 @@ layer enforce the same safety invariants.
 ### What provides safety instead
 
 1. **`--confirm` dry-run gate**: every write command returns a preview without `--confirm`. No transaction is emitted until the agent explicitly opts in.
-2. **Guardian (5 gates)**: pool-vs-market divergence <=0.5%, 24h volume >=$10K, gas <=50 STX, a 4h cooldown after any rebalance that blocks every write and not only rebalancing, price source availability. Relay health is checked at the MCP runtime layer. Any gate failure blocks the write.
+2. **Guardian (5 gates)**: pool-vs-market divergence <=0.5%, 24h volume >=$10K, gas <=50 STX, a 4h cooldown after any rebalance that blocks every write and not only rebalancing, and a fifth row reporting whether prices were checked. Relay health is checked at the MCP runtime layer. A failure of any of the first four blocks the write; the prices row reads PASS or NOTE and never refuses on its own.
 3. **PoR (Proof of Reserve)**: sBTC reserve ratio check. YELLOW (99.5-99.9%) blocks all writes. RED (<99.5%) triggers emergency withdrawal recommendation.
 4. **YTG economics**: reports 7-day projected yield against the gas estimate on every deploy. Informs, never blocks: whether a small return is worth a fee is the holder's judgement.
 5. **Crypto self-test**: bech32m vectors + P2TR derivation, run by the `doctor` command. They are NOT a precondition of `scan` or of any write. The reserve check derives a P2TR address on every run, so a failure that throws blocks writes through `DATA_UNAVAILABLE`; a silently wrong encoder is not caught. Run `doctor` first.
@@ -102,7 +102,8 @@ layer enforce the same safety invariants.
 ### Additional safety notes
 
 - Swap slippage budget (min-received on DLMM swaps): stable→stable 0.5%, volatile 3%. Configurable per-call. Independent of the guardian divergence gate.
-- Hermetica unstake has 7-day cooldown: engine warns and provides claim instructions.
+- The minimum received takes each coin at its checked price, so 1,000 USDCx into USDh checked at $0.9866 must bring at least about 1,008.5 USDh at 0.5%, not 995. A dollar coin with no checked price (USDCx, USDh, aeUSDC; aeUSDC never has one) is taken at $1, and the swap's own description says so. The minimum is never above what the prices used imply less the slippage. The only swap first routes today are USDCx to USDh (Hermetica) and USDCx to aeUSDC (Granite), all dollar coins, so no swap first deposit is refused for a missing price; the refusal for a coin with no checked price that is not a dollar coin applies to no route today. An amount too small to set a minimum at all is refused as too small.
+- Hermetica unstake waits a cooldown Hermetica sets per address, up to 30 days: the engine reads it for the wallet on every scan, states it, and provides claim instructions.
 - Granite LP accepts **aeUSDC only** (not sBTC). Engine correctly routes aeUSDC to Granite.
 - Signer rotation guard: reserve ratio below 50% is flagged DATA_UNAVAILABLE, not false RED.
 - Engine outputs transaction instructions: does not hold keys or sign directly.
@@ -138,30 +139,97 @@ unreadable wallet indistinguishable from an empty one, and the report said
   "balances": true,
   "price_sbtc": true,
   "price_stx": true,
-  "unavailable": []
+  "price_usdcx": true,
+  "price_usdh": true,
+  "price_aeusdc": false,
+  "price_susdh": true,
+  "unavailable": [],
+  "unpriced": ["aeUSDC: only one live source could price it (Bitflow's pool list does not carry it), and one is not enough"]
 }
 ```
+
+A dollar price is used only when two live sources agree on it: Bitflow's app pool
+list and CoinGecko (one batched request per run), less than 3% apart, with
+CoinGecko's figure published under 180 seconds ago. sBTC is checked against
+Bitcoin's price, so an sBTC that strays from Bitcoin by more than that has no
+price rather than a wrong one. The dollar coins are checked like the rest, never
+pegged at $1, except as the named fallback for a swap's minimum received (Safety
+notes); aeUSDC has no second source and is never priced. For sBTC (checked against Bitcoin) and STX the two sources are independent. For USDCx, USDh, stSTX and LEO, CoinGecko takes its figure from Bitflow's own markets, so there the check catches a frozen or broken feed, not a wrong Bitflow market. Tenero is not
+used: on 7 December 2026 its token feed was dead and its `price_usd` frozen about
+57% above the market. A throttled CoinGecko answer is a failed read, so every
+coin is unpriced for that run.
 
 Rules a consumer can rely on:
 
 - These flags describe the RESPONSE, never the value. A wallet that genuinely
   holds nothing reports `balances: true` with every amount at `0`, and the
   rendered report still shows `$0`.
-- When `available.balances` is false, every number under `scout.balances` is
-  meaningless. Do not render it. The rendered report prints `unknown` in those
-  cells and says so above the table.
+- When `available.balances` is false, every figure under `scout.balances`
+  (`amount`, `usd`, `atomic`, and STX's `locked` and `locked_atomic`) is `null`,
+  never `0`, and `scout.options` is empty: no option is sized from a balance
+  nobody read. The rendered report prints `unknown` in those cells and says so
+  above the table. Only a clean answer counts as read: `stx.balance` and
+  `stx.locked` as strings of digits, `fungible_tokens` as a map, and every
+  balance the engine reads in it as a string of digits. An empty body or a
+  renamed field is a failed read, not an empty wallet.
+- A price with no second source agreeing is `null` under `scout.prices` (never
+  `0`), and so is the `usd` of any coin held at that price; `available.unpriced`
+  names each coin held without one and why. This is not a failed read: it does
+  not mark the scan degraded and refuses no write on its own. An option sized from that
+  coin has `daily_usd`, `monthly_usd`, `ytg_ratio` and `ytg_profitable` all
+  `null`, and with no STX price every option's yield to gas figures are `null`
+  (a ratio against a gas cost of $0 would read as free to enter).
+  `break_prices.current_sbtc_price_usd` is `null` with no sBTC price. A deposit
+  preview of a coin with no price carries `amount_usd` and the two yield
+  figures as `null`, and its note says it could not be valued.
+- `best_move.idle_capital_usd` counts only coins sitting unused in the wallet:
+  sBTC, STX that is not locked in stacking, USDCx, USDh, aeUSDC, ZEST and LEO.
+  A position that is already earning is never idle: staked sUSDh, stSTX, STX
+  locked in stacking (`scout.balances.stx.locked`), a Zest or Granite supply,
+  and HODLMM bins. The report says how much of the STX shown is locked, and no
+  option is sized from locked STX.
 - `best_move.opportunity_cost_daily_usd` is `null`, not `0`, when the balance
-  read failed. `best_move.idle_capital_usd` is `null` in that case AND when a
-  price feed died on a token the person holds, since the dollar total would
-  otherwise understate what they have. `available.balances === true` does not on
+  read failed, and when a rate could not be read while something is idle: the
+  headline then names the unread rates and never says nothing pays. `best_move.idle_capital_usd` is `null` in that case AND when a
+  price feed died on a coin counted as idle, since the dollar total would
+  otherwise understate what is idle. `available.balances === true` does not on
   its own guarantee a number in `idle_capital_usd`.
-- Any unavailable read forces `scout.status` to `degraded`, and the top-level
+- sUSDh is valued at Hermetica's live rate (`staking-v1-1.get-usdh-per-susdh`)
+  times USDh's checked price, never at 1 USDh each and never with USDh at $1.
+  With no USDh price it is not valued and is named in `available.unpriced`. When that read fails,
+  `available.price_susdh` is false and the report prints `unknown` for sUSDh and
+  for the wallet total. `idle_capital_usd` does not need that rate: sUSDh is a
+  stake, never idle.
+- `break_prices.hodlmm_range_exit_low_usd` and `_high_usd` are sBTC prices in
+  dollars, so they come only from a held pool that prices sBTC in a dollar coin
+  (today the three sBTC/USDCx pools), found by pool id and read with that
+  pool's own decimals. `break_prices.hodlmm_range_exit_pool` names it. A wallet
+  in STX/sBTC only gets null for both and a one-line reason in the report, and
+  a price outside the range is reported as earning no fees, never as safe.
+  An exit the chain did not answer with a price is `null`, never $0, and
+  `break_prices.hodlmm_range_exit_unread` says what came back instead.
+- Any unavailable read forces `scout.status` to `degraded`, including
+  Hermetica's rate when the wallet holds sUSDh, and a Granite position that
+  could not be read. A coin with no checked price does not. The top-level
   `status` is derived from it rather than hardcoded. Counting `data_sources` is
   NOT a substitute: four of eight sources satisfied the old check, so the one
   read carrying the balances could fail while the run still called itself `ok`.
 - Writes are refused when `available.balances` is false, because the instruction
   builders size transactions from those numbers. `emergency` is exempt, since it
   is the escape hatch, and carries an INCOMPLETE warning instead.
+- Every deposit is checked against what can move: STX locked in stacking is
+  taken out first (`scout.balances.stx.locked_atomic`, the same free balance the
+  idle figure counts). A deposit larger than that is refused before any network
+  gate runs, and the refusal says how much STX is locked. A deposit sized from
+  locked STX would fail on chain and cost the fee.
+- `positions.granite.state` is `held`, `none` or `unknown`. A supply is read
+  from Granite's LP token (`state-v1.get-balance`, the share count in
+  `lp_shares`) and a loan from `state-v1.get-user-position`, which holds loans
+  only; each settles on its own, and `none` means both came back clean and
+  empty. `has_position` is true for a supplier or a borrower (`loan: true`).
+  With `unknown`, a Granite withdraw is refused as unread and an emergency exit
+  says its Granite leg may be missing; with a loan, the exit says it repays no
+  loan.
 
 ## Architecture
 
@@ -169,7 +237,7 @@ Rules a consumer can rely on:
 |--------|------|
 | **Scout** | Wallet scan (9 tokens), positions (4 protocols), 3-tier yield options, break prices |
 | **Reserve** | P2TR derivation, BTC balance, GREEN/YELLOW/RED signal |
-| **Guardian** | Slippage, volume, gas, cooldown, price gates |
+| **Guardian** | Slippage, volume, gas and cooldown gates; prices reported, never a refusal on their own |
 | **Executor** | deploy, withdraw, rebalance, migrate, emergency |
 
 ## Commands
@@ -228,7 +296,7 @@ All 4 protocols have **zero trait_reference** requirements in their write paths.
 
 1. **Scout** reads wallet (9 tokens) + 4 protocols + yields + prices + YTG ratios
 2. **Reserve (PoR)** verifies sBTC is fully backed by real BTC
-3. **Guardian** checks 5 gates: pool-vs-market divergence (<=0.5%), volume (>=$10K), gas (<=50 STX), cooldown (4h), prices. Relay health deferred to MCP runtime.
+3. **Guardian** checks 5 gates: pool-vs-market divergence (<=0.5%), volume (>=$10K), gas (<=50 STX), cooldown (4h), and a prices row that informs and never refuses. Relay health deferred to MCP runtime.
 4. **YTG economics** reports 7d projected yield against gas cost (informs, does not refuse)
 5. All pass -> **Executor** outputs transaction instructions
 6. Any fail -> refuse with specific reasons, no transaction
@@ -248,7 +316,7 @@ All 4 protocols have **zero trait_reference** requirements in their write paths.
 |------|-----------|-----------|
 | HODLMM out of range | Guardian: active bin vs user bins | `withdraw-liquidity-simple` |
 | sBTC peg break | PoR: reserve ratio < 99.5% | Withdraw all 4 protocols |
-| Hermetica unstake | Manual | `staking-v1-1.unstake` + 7-day claim |
+| Hermetica unstake | Manual | `staking-v1-1.unstake` + claim after the wallet's cooldown |
 | Zest rate drops | Scout: live utilization read | `zest_withdraw` + redeploy |
 | Signer key rotation | PoR: ratio < 50% | DATA_UNAVAILABLE flag |
 
@@ -266,15 +334,15 @@ Hermetica `minting-v1.request-mint` requires 4x `trait_reference`. Workaround: s
 ### Non-Atomic Multi-Step
 Swap-then-deploy and rebalance operations are 2+ transactions. If tx 1 confirms but tx 2 fails, capital sits safely in wallet.
 
-### Hermetica 7-Day Cooldown
-Unstaking sUSDh creates a claim. USDh is available after 7-day cooldown via `staking-silo-v1-1.withdraw(claim-id)`.
+### Hermetica Cooldown
+Unstaking sUSDh creates a claim. USDh is available after this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address) via `staking-silo-v1-1.withdraw(claim-id)`. The engine reads it with `staking-state-v1.get-custom-cooldown`.
 
 ## Data Sources (12+ live reads)
 
 | Source | Data |
 |--------|------|
 | Hiro Stacks API | STX + 5 FT balances, contract reads |
-| Tenero API | sBTC/STX prices |
+| Bitflow App API and CoinGecko | Dollar prices, used only when the two agree within 3% |
 | Bitflow HODLMM API | Pool APR, TVL, volume, token prices |
 | mempool.space | BTC balance at signer P2TR address |
 | Zest v2 Vault | Supply position, utilization, interest rate |
@@ -300,7 +368,7 @@ The sBTC Proof-of-Reserve module derives the signer's Bitcoin P2TR address from 
 1. BIP-350 bech32m test vectors
 2. P2TR derivation from known G point
 3. Hiro Stacks API
-4. Tenero Price Oracle
+4. Checked prices (Bitflow and CoinGecko agree)
 5. Bitflow HODLMM API
 6. mempool.space
 7. sBTC Proof of Reserve (full golden chain)
@@ -328,7 +396,7 @@ All endpoints return the same JSON output as the CLI. x402 protocol shows price 
 Stacks Alpha Engine provides data-driven yield analysis for informational purposes only. This is not financial advice. Users are solely responsible for their own investment decisions. Past yields do not guarantee future returns. Smart contract risk, impermanent loss, and sBTC peg failure are real possibilities.
 
 ### Accuracy Disclaimer
-Data is live but not guaranteed. Yield rates are based on trailing 24h volume and may not reflect future returns. Hermetica APY is estimated from exchange rate drift. The engine reads 12+ data sources; if any are unavailable, output may be incomplete (status: "degraded").
+Data is live but not guaranteed. Yield rates are based on trailing 24h volume and may not reflect future returns. Hermetica APY is the exchange rate's growth since a rate recorded shortly after staking-v1-1 was funded, annualised; if the rate cannot be read, Hermetica is left out rather than given a stand-in yield. The engine reads 12+ data sources; if any are unavailable, output may be incomplete (status: "degraded").
 
 ## Origin
 

@@ -14,11 +14,12 @@ It consumes 2 signals: bin drift and sBTC peg health, and applies a priority mat
 
 ## Decision order
 
-1. **Check data availability**: if any signal source returns ERROR, output DEGRADED. Never act on incomplete data.
-2. **Check if rebalance is needed**: if bins are in range, output IN_RANGE regardless of other signals.
-3. **Check for RED signals**: if sBTC reserve is RED, output BLOCKED with specific reason and retry_after timestamp.
-4. **Reserve YELLOW**: acceptable risk. Output REBALANCE with a note.
-5. **All clear**: if no blockers remain, output REBALANCE.
+1. **Check data availability**: if any signal source returns ERROR, output DEGRADED. Never act on incomplete data. An out-of-range position whose pool TVL, 24h volume or price could not be read is an ERROR: the reason says it is out of range and names what could not be read. A figure that was not read is `null`, never 0.
+2. **Check if rebalance is needed**: if bins are in range, output IN_RANGE regardless of other signals. Only a position whose bins hold the active bin is called in range.
+3. **Out of range, a pool gate fails**: if TVL or 24h volume is under $10,000, or slippage is over 0.5%, output BLOCKED, saying the position is out of range, earns no fees, and which gate advises against rebalancing.
+4. **Check for RED signals**: if sBTC reserve is RED, output BLOCKED with specific reason and retry_after timestamp.
+5. **Reserve YELLOW**: acceptable risk. Output REBALANCE with a note.
+6. **All clear**: if no blockers remain, output REBALANCE.
 
 ## Guardrails
 
@@ -29,7 +30,7 @@ It consumes 2 signals: bin drift and sBTC peg health, and applies a priority mat
 - **30-second timeout**: all API calls abort after 30 seconds. Timeouts are treated as ERROR → DEGRADED.
 - **Pool TVL gate**: ignores pools below $10,000 TVL to avoid decisions based on dust pool noise.
 - **Volume gate**: requires $10,000+ 24h volume before recommending a rebalance. Low-volume pools are not worth the gas.
-- **Slippage cap**: rebalance is blocked if active bin price deviates >0.5% from Bitflow app price.
+- **Slippage cap**: rebalance is blocked if the active bin's price, in dollars (the bin price times the quote coin's Bitflow price), deviates >0.5% from Bitflow's price for the base coin. With either price missing, slippage is unread and no "safe" verdict is given.
 
 ## Signal sources
 
@@ -43,6 +44,7 @@ It consumes 2 signals: bin drift and sBTC peg health, and applies a priority mat
 | bin_guardian | reserve | Decision |
 |---|---|---|
 | IN_RANGE | any | **IN_RANGE** |
+| out of range, a pool gate fails | any | **BLOCKED** (out of range, rebalance not advised, with the gate) |
 | REBALANCE | GREEN | **REBALANCE** |
 | REBALANCE | YELLOW | **REBALANCE** (with note) |
 | REBALANCE | RED | **BLOCKED** |

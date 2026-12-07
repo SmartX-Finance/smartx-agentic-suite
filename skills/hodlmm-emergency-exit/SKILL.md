@@ -61,8 +61,11 @@ No other competitor can compose merged skills into this pipeline because no othe
 - **Write-capable**: generates `bitflow_hodlmm_remove_liquidity` MCP commands.
 - **--confirm required**, without this flag, the skill runs in dry-run mode (evaluates but does not output executable commands).
 - **30-minute cooldown** between exits prevents rapid-fire withdrawals from transient conditions.
-- **50 STX gas cap**: refuses to execute if estimated gas exceeds this limit.
+- **Fee read, never guessed.** For an exit with a position, the skill reads the network fee rate (`gas_fee_rate_ustx_per_byte`) and says so in `gas_note`, or says it could not be read. It does not estimate the total fee and does not cap it: the total is set when the withdrawal is built and the wallet shows it before signing. A rate that cannot be read never blocks the way out.
 - **Error = EXIT**: if the reserve oracle or position API fails, the skill treats this as a RED condition. Never returns a false HOLD.
+- **In range means liquidity in the active bin.** When the active bin sits in a gap between the bins held, the wallet holds nothing there and earns no fees, so the position is out of range and says the active bin is in a gap.
+- **A reserve failure with nothing held** is still `EXIT`, since no liquidity should be added while it holds, but the action says there is nothing to withdraw: no withdrawal is built and `confirm_required` is false.
+- **A read that cannot be trusted is never an empty wallet.** A bin with a negative liquidity figure, or a pool missing from Bitflow's pool list, is an error and the decision is `EXIT` with the error named, never "no position".
 - State persisted in `~/.hodlmm-emergency-exit-state.json`: tracks exit history and out-of-range duration.
 
 ---
@@ -95,8 +98,9 @@ No other competitor can compose merged skills into this pipeline because no othe
     ],
     "cooldown_ok": true,
     "cooldown_remaining_min": 0,
-    "gas_ok": true,
-    "gas_estimated_stx": 0.0002,
+    "gas_fee_rate_ustx_per_byte": 1,
+    "gas_estimated_stx": null,
+    "gas_note": "Network fee rate 1 microSTX per byte. The total fee is not estimated here: it is set when the withdrawal is built and is shown in the wallet before signing.",
     "pool_id": "dlmm_1",
     "wallet": "SP...",
     "confirm_required": false,
@@ -158,7 +162,7 @@ if (check.decision !== "HOLD") {
 |--------|------|----------|
 | sbtc-proof-of-reserve | Reserve ratio, HODLMM signal, peg score | Composed (Hiro + mempool.space + Bitflow) |
 | Bitflow HODLMM API | Pool stats, active bin, user position bins | `bff.bitflowapis.finance` |
-| Hiro Stacks API | Gas fee estimate | `api.mainnet.hiro.so` |
+| Hiro Stacks API | Network fee rate (microSTX per byte) | `api.mainnet.hiro.so` |
 
 ---
 

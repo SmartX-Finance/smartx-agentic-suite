@@ -45,16 +45,16 @@ Most agents deposit into one protocol and forget. They don't know if Granite is 
 
 ## HODLMM integration
 
-Scans 16 HODLMM pools for user positions, active bins, and APR. Shows per-pool yield in the Smart Options table. Break prices show where HODLMM bins exit range.
+Scans 16 HODLMM pools for user positions, active bins, and APR. Shows per-pool yield in the Smart Options table. Break prices show where HODLMM bins exit range, from a held pool that prices sBTC in dollars (sBTC/USDCx). An STX/sBTC range is priced in STX, not dollars, so it gets no sBTC break price, and the report says so.
 
 ## Data sources
 
 | Source | Data |
 |--------|------|
 | Hiro Stacks API | STX balance, contract reads |
-| Tenero API | sBTC/STX/USDCx USD prices |
+| Bitflow App API and CoinGecko | sBTC/STX/USDCx/USDh dollar prices, used only when the two agree within 3% |
 | Zest Protocol | Supply position (on-chain read) |
-| Granite Protocol | Supply/borrow params, user position (on-chain read) |
+| Granite Protocol | Supply/borrow params, LP share balance (the supply) and loan account (on-chain reads) |
 | HODLMM Pool Contracts | User bins, balances, active bin (16 pools) |
 | Bitflow App API | HODLMM pool APR, TVL, volume |
 
@@ -143,7 +143,7 @@ Together, ZBG represents **over $100M in TVL**: the three places serious sBTC yi
 | 1 | HODLMM | sBTC-USDCx-10bps | 44.3% | $0.1439 | $4.32 | 0.05 STX | Fee-based - varies with swap volume. TVL: $44,191 |
 | 2 | HODLMM | sBTC-USDCx-1bps | 23.05% | $0.0749 | $2.25 | 0.05 STX | Fee-based - varies with swap volume. TVL: $82 |
 | 3 | HODLMM | STX-sBTC-15bps | 3.92% | $0.0127 | $0.38 | 0.05 STX | Fee-based - varies with swap volume. TVL: $21,971 |
-| 4 | Granite | sBTC Supply | 3.00% | $0.0097 | $0.29 | 0.05 STX | Lending yield - 89.08% util, borrow APR 3.37%. Max LTV 50% |
+| 4 | Granite | aeUSDC Supply | 3.00% | not sized | not sized | 0.05 STX | Lending yield on aeUSDC, the only coin Granite takes; not sized here. 89.08% util, borrow APR 3.37%. Max LTV 50% |
 | 5 | HODLMM | STX-USDCx-10bps | 1.02% | $0.0002 | $0.01 | 0.05 STX | Fee-based - varies with swap volume. TVL: $1,116,178 |
 | 6 | Zest | sBTC Supply | 0.00% | $0.00 | $0.00 | 0.03 STX | APY currently 0% - check zest.fi for latest rates |
 
@@ -160,12 +160,12 @@ Together, ZBG represents **over $100M in TVL**: the three places serious sBTC yi
 
 | Trigger | sBTC Price |
 |---------|----------:|
-| HODLMM range exit (low) | **$63,600.23** |
+| HODLMM range exit (low, sBTC-USDCx-10bps) | **$63,600.23** |
 | Current sBTC price | $71,692.50 |
-| HODLMM range exit (high) | **$79,242.05** |
+| HODLMM range exit (high, sBTC-USDCx-10bps) | **$79,242.05** |
 | Granite liquidation | N/A (no position) |
 
-> Your position is safe: **$8,092** above low exit, **$7,550** below high exit.
+> sBTC at $71,693 is inside your sBTC-USDCx-10bps range: $8,092 above the low exit, $7,550 below the high exit.
 
 `Data sources: 11 live reads | Status: ok`
 
@@ -194,7 +194,7 @@ Together, ZBG represents **over $100M in TVL**: the three places serious sBTC yi
   "status": "ok",
   "checks": [
     { "name": "Hiro Stacks API", "ok": true, "detail": "tip: 7456450, burn: 943518" },
-    { "name": "Tenero Price Oracle", "ok": true, "detail": "sBTC: $71692.5" },
+    { "name": "Checked prices (Bitflow and CoinGecko agree)", "ok": true, "detail": "sBTC: $71692.5" },
     { "name": "Granite Protocol (on-chain)", "ok": true, "detail": "get-lp-params readable" },
     { "name": "HODLMM Pool Contracts", "ok": true, "detail": "sBTC-USDCx-10bps active bin: 510" },
     { "name": "Bitflow HODLMM API", "ok": true, "detail": "dlmm_1 TVL: $44,191, APR: 44.30%" },
@@ -227,13 +227,13 @@ Together, ZBG represents **over $100M in TVL**: the three places serious sBTC yi
     { "protocol": "HODLMM", "pool": "sBTC-USDCx-10bps", "apy_pct": 44.3, "daily_usd": 0.1439, "monthly_usd": 4.32, "gas_to_enter_stx": 0.05, "note": "Fee-based yield, varies with swap volume. TVL: $44,191." },
     { "protocol": "HODLMM", "pool": "sBTC-USDCx-1bps", "apy_pct": 23.05, "daily_usd": 0.0749, "monthly_usd": 2.25, "gas_to_enter_stx": 0.05, "note": "Fee-based yield, varies with swap volume. TVL: $82." },
     { "protocol": "HODLMM", "pool": "STX-sBTC-15bps", "apy_pct": 3.92, "daily_usd": 0.0127, "monthly_usd": 0.38, "gas_to_enter_stx": 0.05, "note": "Fee-based yield, varies with swap volume. TVL: $21,971." },
-    { "protocol": "Granite", "pool": "sBTC Supply", "apy_pct": 3, "daily_usd": 0.0097, "monthly_usd": 0.29, "gas_to_enter_stx": 0.05, "note": "Lending yield, 89.08% utilization, borrow APR 3.37%. Max LTV 50%." },
+    { "protocol": "Granite", "pool": "aeUSDC Supply", "apy_pct": 3, "daily_usd": null, "monthly_usd": null, "gas_to_enter_stx": 0.05, "not_sized": "Granite takes aeUSDC only, which this scan neither reads nor prices", "note": "Lending yield on aeUSDC, the only coin Granite takes; not sized here. 89.08% utilization, borrow APR 3.37%. Max LTV 50%." },
     { "protocol": "HODLMM", "pool": "STX-USDCx-10bps", "apy_pct": 1.02, "daily_usd": 0.0002, "monthly_usd": 0.01, "gas_to_enter_stx": 0.05, "note": "Fee-based yield, varies with swap volume. TVL: $1,116,178." },
     { "protocol": "Zest", "pool": "sBTC Supply", "apy_pct": 0, "daily_usd": 0, "monthly_usd": 0, "gas_to_enter_stx": 0.03, "note": "sBTC supply APY currently 0%, check zest.fi for latest rates." }
   ],
   "best_move": { "recommendation": "Active position on HODLMM (1 pool in range). You also have $146.7 idle in wallet. Best option for idle funds: HODLMM sBTC-USDCx-10bps at 44.3% APY (~$0.178/day missed).", "idle_capital_usd": 146.7, "opportunity_cost_daily_usd": 0.178 },
-  "break_prices": { "hodlmm_range_exit_low_usd": 63600.23, "hodlmm_range_exit_high_usd": 79242.05, "granite_liquidation_usd": null, "current_sbtc_price_usd": 71692.5 },
-  "data_sources": [ "hiro-balances", "tenero-sbtc-price", "tenero-stx-price", "zest-on-chain", "granite-on-chain", "hodlmm-pool-1", "granite-apy", "bitflow-hodlmm-apr", "zest-apy", "hodlmm-bin-price-low", "hodlmm-bin-price-high" ],
+  "break_prices": { "hodlmm_range_exit_low_usd": 63600.23, "hodlmm_range_exit_high_usd": 79242.05, "hodlmm_range_exit_pool": "sBTC-USDCx-10bps", "granite_liquidation_usd": null, "current_sbtc_price_usd": 71692.5 },
+  "data_sources": [ "hiro-balances", "checked-price-sbtc", "checked-price-stx", "zest-on-chain", "granite-on-chain", "hodlmm-pool-1", "granite-apy", "bitflow-hodlmm-apr", "zest-apy", "hodlmm-bin-price-low", "hodlmm-bin-price-high" ],
   "error": null
 }
 ```
@@ -260,7 +260,7 @@ Frontmatter manually verified against registry spec:
 - **Read-only: zero fund movement.** No transactions submitted, no gas spent, no signing, no private keys accepted or requested. The `--wallet` flag takes a public STX address only.
 - **Mainnet-only.** All on-chain reads target Stacks mainnet via Hiro API (`api.mainnet.hiro.so`). No testnet fallback, no devnet.
 - **Direct on-chain reads for protocol state.** Granite params and HODLMM bin positions are read directly from on-chain contracts via Hiro `call_read_only_function`, no third-party aggregator. HODLMM APR and TVL come from Bitflow API (first-party, same team that deploys the pools). Zest positions and rates are read on-chain from the Zest V2 contracts, with no fallback: a failed read reports the position as unknown.
-- **sBTC pricing, not BTC L1.** Break prices and USD conversions use on-chain sBTC price from Tenero (Stacks-native analytics). sBTC can depeg from BTC during stress: the skill reflects what the protocols actually see.
+- **Two live sources, or no price.** USD conversions use a price only when Bitflow's app pool list and CoinGecko agree within 3% (sBTC against Bitcoin's price), with CoinGecko's figure under 180 seconds old. Otherwise that coin has no dollar figure and `prices_unread` says why. An sBTC that strays from Bitcoin by more than 3% therefore has no price rather than a wrong one. For sBTC (checked against Bitcoin) and STX the two sources are independent. For USDCx, USDh, stSTX and LEO, CoinGecko takes its figure from Bitflow's own markets, so there the check catches a frozen or broken feed, not a wrong Bitflow market. The best move names only an option it can size from this wallet: one marked `not_sized` (Granite today) is skipped, and when nothing else is left the recommendation says no option can be sized and `opportunity_cost_daily_usd` is `null`, never `0`. Break prices are read from the pool's own bins on chain.
 - **BigInt for all Clarity values.** HODLMM bin balances and Granite IR params are uint128. Parsed with `BigInt` from big-endian hex, never uses JavaScript `Number` for on-chain values above 2^53. No precision loss.
 - **30-second AbortController timeout on every HTTP call.** If any source hangs, it aborts cleanly and the skill reports `"degraded"` status: remaining sections still render.
 - **No caching.** Every invocation reads fresh on-chain state. No stale data carried between runs.
@@ -273,8 +273,8 @@ Frontmatter manually verified against registry spec:
 
 - **HODLMM yield is fee-based, not a fixed APY.** The `apr24h` from Bitflow API reflects trailing 24-hour swap fees annualized: it swings with volume. Displayed as-is with a note so users understand this is variable income, not a guaranteed rate.
 - **Zest rates are read per coin, and a coin that pays little shows little.** Each vault's supply rate comes from its own `get-interest-rate`, `get-utilization` and `get-fee-reserve`. Lenders earn only while people borrow, so sBTC read 0.001% on 2026-09-13. A rate that could not be read is left out of the ranking, never shown as 0%. Until 2026-09-13 this row was a typed 0% with a note to check zest.fi, and the position read pointed at a contract that does not exist; the example output above predates that fix.
-- **Tenero dependency for USD prices.** sBTC and STX prices come from Tenero API (Stacks-native analytics). If Tenero is unreachable, sBTC USD defaults to 0 and STX to 0.216. Break prices still calculate from on-chain bin math: only USD context is lost.
-- **HODLMM position value is read bin by bin.** For each bin the wallet is in, its shares over the bin's shares, times the coins the bin holds (`get-balance` and `get-bin-balances` on the pool contract), reported as `holdings` and priced from prices that were read (stablecoins at $1). A position spanning more than 8 bins, a bin read that fails, or a price that was not read leaves `estimated_value_usd` null, and the report names the position as not counted rather than showing a partial or estimated figure. Until 2026-09-14 this was `dlpShares / totalSupply * poolTVL`, which is wrong for HODLMM: a share only means something inside its own bin, and it valued a position holding about 28 STX at $59.
+- **Dollar prices need two live sources.** Tenero is not used: on 7 December 2026 its token feed was dead and its `price_usd` frozen about 57% above the market. CoinGecko is asked once per run without a key; when it throttles (HTTP 429) or Bitflow does not answer, every coin is unpriced for that run: amounts, positions and break prices are still read, only dollar figures are `null`, and the run is not marked degraded for it. aeUSDC is in no Bitflow pool, so it is never priced, and Granite (which takes aeUSDC) is never valued: its options are not sized and a Granite position is named as not counted in the total.
+- **HODLMM position value is read bin by bin.** For each bin the wallet is in, its shares over the bin's shares, times the coins the bin holds (`get-balance` and `get-bin-balances` on the pool contract), reported as `holdings` and priced from checked prices only (the dollar coins included, never pegged at $1; aeUSDC has none, so a pool holding it is not valued). A position spanning more than 8 bins, a bin read that fails, or a price that was not read leaves `estimated_value_usd` null, and the report names the position as not counted rather than showing a partial or estimated figure. Until 2026-09-14 this was `dlpShares / totalSupply * poolTVL`, which is wrong for HODLMM: a share only means something inside its own bin, and it valued a position holding about 28 STX at $59.
 - **Granite liquidation price is null for supply-only.** The `liquidator-v1.account-health` call needs a `trait_reference` arg (not encodable via Hiro API). For borrowers, liquidation threshold is derivable from `max_ltv_pct` (50%) and `liquidation_ltv_pct` (65%) read from `get-collateral`. For supply-only positions (no debt), there is no liquidation risk: `granite_liquidation_usd` correctly returns `null`.
 - **Gas cost estimates are fixed approximations.** All options show 0.05 STX (0.03 for Zest): typical transaction overhead, not measured per-call.
 - **16 HODLMM pools scanned sequentially.** A pool the wallet does not hold takes 1 read; a pool it holds takes 3, plus 2 for each bin valued (at most 8). Hiro allows 50 reads a minute without a key, which is why the bin count is capped. A pool whose read fails or throws is listed in `hodlmm.unread`, shown as UNKNOWN and makes the run `degraded`: it is never reported as no position.

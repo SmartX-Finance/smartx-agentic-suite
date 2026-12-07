@@ -112,7 +112,7 @@ await check("with HIRO_API set, the reads go THERE and not to Hiro", async () =>
 });
 
 await check("the override does not leak into the other three hosts", async () => {
-  // Bitflow, Tenero and mempool.space have their own limits and their own
+  // Bitflow, CoinGecko and mempool.space have their own limits and their own
   // addresses. Redirecting Stacks reads must not redirect theirs, or a stub
   // would silently swallow a price and the engine would refuse for the wrong
   // reason.
@@ -120,7 +120,7 @@ await check("the override does not leak into the other three hosts", async () =>
   try {
     await runEngine(["doctor"], { HIRO_API: stub.base });
     const foreign = stub.hits.filter((h) =>
-      h.includes("/api/app/v1/pools") || h.includes("/v1/stacks/tokens") || h.includes("/v1/fees/recommended"));
+      h.includes("/api/app/v1/pools") || h.includes("/simple/price") || h.includes("/v1/fees/recommended"));
     ok(foreign.length === 0, `the stub received another host's paths: ${foreign.join(", ")}`);
   } finally {
     stub.server.stop(true);

@@ -158,7 +158,7 @@ export async function quotePool(
     const yPerOneX = atomicToDecimal((10n ** BigInt(tx.decimals) * y) / x, ty.decimals);
     const xPerOneY = atomicToDecimal((10n ** BigInt(ty.decimals) * x) / y, tx.decimals);
     // A ratio smaller than the coin's smallest unit floors to "0", which would read as "costs nothing". Said as a
-    // bound instead: on LEO-STX the true figure is about 0.0000000011 STX for every 1 LEO (Fable's review, part 2).
+    // bound instead: on LEO-STX the true figure is about 0.0000000011 STX for every 1 LEO.
     const said = (figure: string, coin: QuoteToken) => (figure === "0" ? `under ${atomicToDecimal(1n, coin.decimals)}` : figure);
     feeFree = {
       case: "both", y_per_one_x: yPerOneX, x_per_one_y: xPerOneY,
