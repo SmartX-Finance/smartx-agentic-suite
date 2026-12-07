@@ -88,8 +88,10 @@ defined multiple. On small positions, gas ratio binds long before win rate does.
 implement this gate directly and refuse to emit a plan that fails it.
 
 **Fail closed.** When a data source is stale, a price is unavailable or a peg check cannot
-complete, skills block rather than proceed on incomplete information. A missing signal is treated
-as a bad signal.
+complete, skills hold back anything that would add risk rather than proceed on incomplete
+information: a missing signal is never read as a safe one. It is not read as an alarm either. A
+reserve that cannot be verified never stops a withdrawal or a repayment, and never by itself
+triggers an exit.
 
 **Explicit approval on write paths.** Read-only skills return analysis. Most write-capable skills
 emit a command specification or an unsigned transaction for review, rather than firing on their
