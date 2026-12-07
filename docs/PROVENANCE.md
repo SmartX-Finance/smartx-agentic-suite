@@ -16,12 +16,20 @@ Five skills were merged into the official [AIBTC skill registry](https://github.
 | `hermetica-yield-rotator` | [bff-skills#56](https://github.com/BitflowFinance/bff-skills/pull/56) | Merged |
 | `stacks-alpha-engine` | [bff-skills#485](https://github.com/BitflowFinance/bff-skills/pull/485) | Merged, upstream [aibtcdev/skills#339](https://github.com/aibtcdev/skills/pull/339) |
 | `hodlmm-move-liquidity` | [bff-skills#231](https://github.com/BitflowFinance/bff-skills/pull/231) | Merged, registry [aibtcdev/skills#317](https://github.com/aibtcdev/skills/pull/317) |
-| `hodlmm-inventory-balancer` | [bff-skills#494](https://github.com/BitflowFinance/bff-skills/pull/494) | Merged, independently validated |
+| `hodlmm-inventory-balancer` | [bff-skills#494](https://github.com/BitflowFinance/bff-skills/pull/494) | Merged, independently validated; upstream [aibtcdev/skills#379](https://github.com/aibtcdev/skills/pull/379), "feat: add hodlmm-inventory-balancer", merged 2026-05-11 |
 
-Later hardening work on `stacks-alpha-engine` landed upstream through [aibtcdev/skills#367](https://github.com/aibtcdev/skills/pull/367) and [aibtcdev/skills#379](https://github.com/aibtcdev/skills/pull/379), covering post-condition fixes, fail-closed guardian logic, the corrected Granite path, USDh borrow handling and a stale-price guard.
+**The `BitflowFinance/bff-skills` repository is no longer public as of 7 December 2026.**
+Its address now answers "not found", and no moved or renamed public copy could be found under
+Bitflow's GitHub organisation. The five links above are kept as the historical record. Until it is
+public again, the pull requests and review threads they point to cannot be read by the public, so
+"Verifying any of this" below holds for those five only through the upstream registry: each of the
+five skills is present in [aibtcdev/skills](https://github.com/aibtcdev/skills) today.
 
-[aibtcdev/skills#415](https://github.com/aibtcdev/skills/pull/415) is **open, not
-merged**, opened 2026-08-29. It corrects the HODLMM entry tiering: a wallet
+Later hardening work on `stacks-alpha-engine` landed upstream through [aibtcdev/skills#367](https://github.com/aibtcdev/skills/pull/367), a rebase of #346 merged on 2026-04-30, covering post-condition fixes, fail-closed guardian logic, the corrected Granite path, USDh borrow handling and a stale-price guard. An earlier version of this record also credited [aibtcdev/skills#379](https://github.com/aibtcdev/skills/pull/379) with that work; corrected on 2026-12-07, because #379 is "feat: add hodlmm-inventory-balancer" and changes no `stacks-alpha-engine` file. It is listed in the table above instead.
+
+[aibtcdev/skills#415](https://github.com/aibtcdev/skills/pull/415) was **open, not
+merged** when this record was first written; it was opened 2026-08-29, and GitHub
+reports it merged on 2026-11-16 at 10:41:09 UTC. It corrects the HODLMM entry tiering: a wallet
 holding one side of a pair was tiered `deploy_now` and given the pool's full APY
 with a daily figure, when `dlmm-core-v-1-1` places a one sided deposit outside the
 active bin and therefore outside the range where fees accrue. The size was also

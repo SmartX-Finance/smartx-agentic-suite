@@ -4,10 +4,9 @@
 `skills/stacks-alpha-engine/tests/deploy-guards.test.ts`. Nothing is committed and
 nothing is deployed.
 
-**Read the roadmap before this file.** It is the specification for the whole build:
-https://claude.ai/code/artifact/36bbc5fc-b655-4894-a994-a2f6291b3a00
-Subagents cannot open artifacts; hand them
-`smartx-app/docs/roadmap-snapshot-2026-08-28.md` instead.
+**Read the roadmap before this file.** It is the specification for the whole build.
+It is the project's internal roadmap, which is not public; a dated text copy of it,
+taken on 2026-08-28, was kept for readers who could not open the live page.
 
 ## Where it stands
 
@@ -107,7 +106,7 @@ the same input for a different reason.
 - **Upstream at `5b71650`**: our fork deliberately uses deny where upstream uses
   allow for Hermetica stake and Granite deposit. Upstream is internally consistent
   and wrong on chain; our fork is right and its doc was inherited stale.
-- **The KB**: conformance table is in KB section 8 under Phase 1.
+- **The project's internal records**: the conformance table is kept there, under Phase 1.
 
 ## Still open, and deliberately not fixed here
 
@@ -117,7 +116,7 @@ the same input for a different reason.
   was measured, so a report measuring `dlmm_4` says nothing about other HODLMM
   options listed as deployable. The row does name the pool it measured, so item 1
   is still met.
-- Nine Phase 8 items recorded in `smartx-app/docs/BUILD-ORDER.md`, including the
+- Nine Phase 8 items recorded in the app's internal build order, including the
   per-action STX check the roadmap's entry ladder requires, BigInt amounts, dynamic
   pool eligibility, matched freshness, and the per-pool cooldown.
 
@@ -146,8 +145,8 @@ site's live staging block, not this work.
 
 ## Pushing this cannot deploy anything
 
-Production clones this repo at `SUITE_COMMIT`, pinned in
-`smartx-app/docker-compose.yml` to `2c56269`. New commits here are invisible until
+Production clones this repo at `SUITE_COMMIT`, pinned in the app's private
+deployment configuration to `2c56269`. New commits here are invisible until
 that pin moves and the image is rebuilt, which is a deploy and needs the user to
 say so, that time.
 
