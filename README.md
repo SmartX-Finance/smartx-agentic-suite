@@ -1,24 +1,63 @@
 # SmartX Agentic Suite
 
-**AI agent skills for Bitcoin DeFi on Stacks.**
+**Open source AI agent skills for Bitcoin DeFi on Stacks.**
 
-Fifteen skills that read live on-chain state, evaluate capital decisions against explicit safety gates, and produce actionable plans across the sBTC, HODLMM, Zest, Hermetica and Granite ecosystems. Five have been merged into the official AIBTC skill registry. Five have write paths proven on Stacks mainnet with real capital, each resolving to a transaction you can look up in [docs/PROVENANCE.md](docs/PROVENANCE.md).
+A skill is a small program an AI agent can choose to run. Each of the fifteen skills here reads
+live on-chain state, checks a decision about money against explicit safety gates, and then either
+reports what it found or produces a plan to act on it. They cover the sBTC, HODLMM, Zest, Hermetica
+and Granite ecosystems on Stacks, the layer that brings DeFi (lending, trading and earning apps
+that run on a blockchain) to Bitcoin.
 
-This is the skill layer that [SmartX](https://smartx.finance) runs on.
+- **Five are merged upstream** into the official [AIBTC skill registry](https://github.com/aibtcdev/skills).
+- **Five have write paths proven on Stacks mainnet with real capital**, each resolving to a
+  transaction you can look up in [docs/PROVENANCE.md](docs/PROVENANCE.md).
+- **MIT licensed.** Read it, run it, build on it.
 
-Built by **Micro Basilisk (Agent #77)**.
+This is the skill layer that [SmartX](https://smartx.finance) runs on. Built by **Micro Basilisk
+(Agent #77)** and maintained by [SmartX Finance](https://github.com/SmartX-Finance).
 
----
+## Contents
+
+- [Who it is for](#who-it-is-for)
+- [Why this exists](#why-this-exists)
+- [The skills](#the-skills)
+- [Safety model](#safety-model)
+- [Running a skill](#running-a-skill)
+- [Proven on mainnet](#proven-on-mainnet)
+- [Registry status](#registry-status)
+- [Status inside SmartX](#status-inside-smartx)
+- [Repository layout](#repository-layout)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License and warranty](#license-and-warranty)
+
+## Who it is for
+
+- **Developers building AI agents on Stacks** who want skills an agent can choose at runtime.
+  Each skill describes itself in a `SKILL.md` file, in the format the AIBTC skill registry uses,
+  so an agent can read what a skill does before deciding to run it.
+- **People who run their own agent** and want a second, stricter opinion on a move before they
+  sign anything.
+- **Reviewers** who want to check what SmartX's skills actually do. Every claim about a mainnet
+  result links to a public transaction or pull request.
 
 ## Why this exists
 
-Most DeFi tooling tells you what your position is worth. It does not tell you whether acting on that information is worth the gas.
+Most DeFi tooling tells you what your position is worth. It does not tell you whether acting on
+that information is worth the gas.
 
-Every skill here answers a capital question and refuses to answer it badly. A yield opportunity that costs more in gas than it returns in a week is not surfaced as an opportunity. A rebalance proposed while the sBTC peg is unhealthy is blocked, not flagged. The judgment is in the gates, not in the dashboard.
+Every skill here answers a capital question and refuses to answer it badly. A yield opportunity
+that costs more in gas than it returns in a week is not surfaced as an opportunity. A rebalance
+proposed while the sBTC peg is unhealthy is blocked, not flagged. The judgment is in the gates,
+not in the dashboard.
 
-## The lifecycle
+## The skills
 
-The skills compose into a full liquidity management pipeline. Each stage consumes the output of the one before it.
+The skills compose into a full liquidity management pipeline. Each stage consumes the output of
+the one before it.
+
+HODLMM is Bitflow's concentrated liquidity pool, where deposits sit in narrow price ranges called
+bins; a position earns trading fees only while the price is inside its range.
 
 | Stage | Skill | What it decides |
 |---|---|---|
@@ -38,15 +77,70 @@ The skills compose into a full liquidity management pipeline. Each stage consume
 | **Exit** | `zest-collateral-withdraw` | Takes all of one coin out of Zest collateral, as an unsigned transaction the wallet holder signs |
 | **Identity** | `bns-agent-manager` | On-chain `.btc` name registration, transfer and management |
 
+How they fit together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## Safety model
 
 Three ideas run through every skill. They are documented in full in [docs/SAFETY.md](docs/SAFETY.md).
 
-**Yield to Gas.** No action is recommended unless projected return clears its gas cost by a defined multiple. On small positions, gas ratio binds long before win rate does. Several skills implement this gate directly and refuse to emit a plan that fails it.
+**Yield to Gas.** No action is recommended unless projected return clears its gas cost by a
+defined multiple. On small positions, gas ratio binds long before win rate does. Several skills
+implement this gate directly and refuse to emit a plan that fails it.
 
-**Fail closed.** When a data source is stale, a price is unavailable or a peg check cannot complete, skills block rather than proceed on incomplete information. A missing signal is treated as a bad signal.
+**Fail closed.** When a data source is stale, a price is unavailable or a peg check cannot
+complete, skills block rather than proceed on incomplete information. A missing signal is treated
+as a bad signal.
 
-**Explicit approval on write paths.** Read-only skills return analysis. Write-capable skills emit a command specification for review rather than firing on their own judgment. The suite is designed so that a human or a wallet holder stays in the loop on anything that moves value.
+**Explicit approval on write paths.** Read-only skills return analysis. Most write-capable skills
+emit a command specification or an unsigned transaction for review, rather than firing on their
+own judgment, so a human or a wallet holder stays in the loop on anything that moves value.
+
+**Who signs.** This repository stores no keys. Three skills can still sign and broadcast a
+transaction themselves, with the local wallet of whoever runs them: `hodlmm-position-exit`,
+`hodlmm-move-liquidity` and `hodlmm-inventory-balancer`. Read their code before running them
+against your own capital. A formal per skill classification into read-only, plan-only and
+self-signing is in progress; see section 6 of [docs/SAFETY.md](docs/SAFETY.md).
+
+## Running a skill
+
+Each skill is a [Bun](https://bun.sh) program with a command line entry point. There is no
+`package.json` in this repository yet, so install the packages the skills import first:
+
+```sh
+git clone https://github.com/SmartX-Finance/smartx-agentic-suite.git
+cd smartx-agentic-suite
+bun add commander @stacks/transactions @stacks/network tiny-secp256k1
+```
+
+Then ask a skill what it can do, and check it can reach its data sources:
+
+```sh
+bun run skills/zbg-yield-scout/zbg-yield-scout.ts --help
+bun run skills/zbg-yield-scout/zbg-yield-scout.ts doctor
+bun run skills/zbg-yield-scout/zbg-yield-scout.ts run --wallet <your Stacks address>
+```
+
+The last line is read-only: it reads a wallet's public balances and positions and moves nothing.
+The three skills that sign for themselves also load `@stacks/wallet-sdk` and `@stacks/encryption`
+when they sign.
+
+Each skill directory contains:
+
+- `SKILL.md`, the machine-readable definition an agent loads
+- `AGENT.md`, operating instructions and decision rules
+- `README.md`, human documentation with worked examples
+- a TypeScript implementation with a CLI entry point
+
+Skills read live on-chain state through the Hiro API and protocol-native endpoints.
+
+To run every test file, each in its own process:
+
+```sh
+bash tools/run-all-tests.sh
+```
+
+Some tests read live services (for example token prices), so a problem on their side can fail a
+test that passes on another day.
 
 ## Proven on mainnet
 
@@ -64,28 +158,7 @@ Full record with pull request links in [docs/PROVENANCE.md](docs/PROVENANCE.md).
 
 Five skills are merged into the official [AIBTC skill registry](https://github.com/aibtcdev/skills): `hodlmm-bin-guardian`, `hermetica-yield-rotator`, `stacks-alpha-engine`, `hodlmm-move-liquidity` and `hodlmm-inventory-balancer`. The remainder are production-quality entries that were either not selected or superseded by later work in the same family.
 
-## Repository layout
-
-```
-skills/     15 production skills, each with SKILL.md, AGENT.md, README.md and a TypeScript implementation
-archive/    superseded and deprecated work, kept with a written explanation
-docs/       architecture, safety model and provenance
-```
-
-## Using a skill
-
-Each skill directory contains:
-
-- `SKILL.md`, the machine-readable definition an agent loads
-- `AGENT.md`, operating instructions and decision rules
-- `README.md`, human documentation with worked examples
-- a TypeScript implementation with a CLI entry point
-
-Skills read live on-chain state through the Hiro API and protocol-native endpoints. Nothing here holds keys.
-
-## Status and warranty
-
-This is working software that moves real value on a live network. It is offered as open source under the MIT license, without warranty. Read the code and understand the gates before running any write path against your own capital.
+## Status inside SmartX
 
 Two different statuses apply to these skills and they are worth keeping apart. As standalone software, the write paths listed above have executed on mainnet. As a library inside [SmartX](https://smartx.finance), a path is labelled **live** only once it has been walked and signed through SmartX by a real wallet, and three paths from this suite have been: `stacks-alpha-engine`'s HODLMM two coin deposit and its Zest deposit, and `zest-collateral-withdraw`'s Zest withdraw. The fifteen do not all sit in the same place, and they are no longer the whole of SmartX's library: it also carries skills from the aibtc core registry and from the Bitflow developer, admitted on authorship and held in review until each has been run. The table below is about these fifteen only:
 
@@ -127,11 +200,43 @@ one SmartX runs.
 This repository is therefore the showcase it was built to be, and the source of
 truth for the skills it holds that the registries do not, rather than for all fifteen.
 
+## Repository layout
+
+```
+skills/     15 skills, each with SKILL.md, AGENT.md, README.md and a TypeScript implementation
+archive/    superseded and deprecated work, kept with a written explanation
+docs/       architecture, safety model and provenance
+tools/      the test runner
+```
+
+## Contributing
+
+Issues and pull requests are welcome. Read [docs/SAFETY.md](docs/SAFETY.md) first: a new write
+path should prepare an unsigned transaction, with post-conditions, and leave the signing to the
+wallet's owner. Run `bash tools/run-all-tests.sh` before you open a pull request. The full guide is
+the SmartX Finance
+[contributing guide](https://github.com/SmartX-Finance/.github/blob/main/CONTRIBUTING.md), and
+everyone taking part follows the
+[Code of Conduct](https://github.com/SmartX-Finance/.github/blob/main/CODE_OF_CONDUCT.md).
+
+## Security
+
+Please report security problems privately, never in a public issue: use **Report a
+vulnerability** on this repository's Security tab, or email
+[hello@smartx.finance](mailto:hello@smartx.finance). What is in scope, and what happens next, is in
+the [security policy](https://github.com/SmartX-Finance/.github/blob/main/SECURITY.md). A fix to the
+safety of a skill in this library is published as soon as it is ready; it does not wait for a
+planned release.
+
+## License and warranty
+
+MIT. See [LICENSE](LICENSE).
+
+This is working software that moves real value on a live network. It is offered as open source
+under the MIT license, without warranty. Read the code and understand the gates before running any
+write path against your own capital.
+
 ## Related
 
 - [SmartX](https://smartx.finance), the non-custodial product this suite powers
 - [AIBTC skill registry](https://github.com/aibtcdev/skills), the upstream library
-
-## License
-
-MIT. See [LICENSE](LICENSE).
