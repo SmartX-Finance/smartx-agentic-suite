@@ -169,7 +169,7 @@ Two different statuses apply to these skills and they are worth keeping apart. A
 | In conversion | 2 | Needs a caller parameter or a plan-emitting change before it can be offered. `hermetica-yield-rotator` and `hodlmm-inventory-balancer` |
 | Out of scope | 1 | `bns-agent-manager`, identity rather than asset management |
 
-Not every skill under review is offered by the console: which ones are offered changes as each is checked, and SmartX shows the status on every answer it returns. SmartX only offers a skill it can run without holding a key. `hodlmm-position-exit` runs, but it still signs for itself, so SmartX does not offer it until it emits a plan for the wallet holder to sign instead. `hodlmm-move-liquidity` is offered only through its `plan` command, added on 2026-09-17, which returns the move as an unsigned transaction for the wallet holder to sign; its `run` and `auto` commands sign with the skill's own key, and SmartX never calls them.
+Not every skill under review is offered by the console: which ones are offered changes as each is checked, and SmartX shows the status on every answer it returns. SmartX only offers a skill it can run without holding a key. `hodlmm-position-exit` runs, but it still signs for itself, so SmartX does not offer it until it emits a plan for the wallet holder to sign instead. `hodlmm-move-liquidity` is offered only through its read-only `scan` and its `plan` command; `plan`, added on 2026-09-17, returns the move as an unsigned transaction for the wallet holder to sign. Its `run` and `auto` commands sign with the skill's own key, and SmartX never calls them.
 
 ### Which copy SmartX actually runs, updated 2026-09-11
 
