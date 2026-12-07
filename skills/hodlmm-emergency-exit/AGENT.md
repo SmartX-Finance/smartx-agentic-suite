@@ -17,10 +17,11 @@ description: "Autonomous capital protection agent for HODLMM LP positions. Evalu
 - **--confirm required.** Without the `--confirm` flag, the skill evaluates but does NOT output executable MCP commands. Dry-run by default.
 - **30-minute cooldown.** After any exit, the skill refuses to execute again for 30 minutes. Prevents rapid-fire exits from transient conditions.
 - **Fee read, never guessed.** For an exit with a position, the skill reads the network fee rate (`gas_fee_rate_ustx_per_byte`) and says so in `gas_note`, or says it could not be read. It does not estimate the total fee and does not cap it: the total is set when the withdrawal is built and the wallet shows it before signing. A rate that cannot be read never blocks the way out.
-- **Error = RED.** If the reserve oracle or position API fails, the decision defaults to EXIT with `status: "error"`. Never returns a false HOLD when data is unavailable.
+- **A position read that fails is `ERROR` with `status: "error"`.** Nothing was measured, so nothing is decided: never a false HOLD, and never an EXIT a caller would act on. No withdrawal is built.
+- **A reserve that could not be verified is never an exit by itself.** `DATA_UNAVAILABLE` from the reserve check is not a finding that sBTC is unbacked: it turns HOLD into WARN ("do not add liquidity until it reads"), is said beside any range decision, and never adds an exit. `YELLOW`, just under full backing, is the same, and it is how a withdrawal still settling reads: sBTC pays the bitcoin out before it burns the sBTC. Neither ever holds back an exit on range grounds. Only a reserve verified below its backing (`RED`) is an exit on reserve grounds.
 
 **Call breakdown per `run`:**
-1. sbtc-proof-of-reserve `runAudit()`: 5-6 network calls (Hiro, mempool.space, Bitflow, CoinGecko)
+1. sbtc-proof-of-reserve `runAudit()`: 7 network calls (Hiro, mempool.space, Bitflow, CoinGecko)
 2. Bitflow HODLMM pools API: pool stats and active bin
 3. Bitflow HODLMM bins API: active bin verification
 4. Bitflow HODLMM user positions API: user's bin positions
@@ -34,7 +35,7 @@ description: "Autonomous capital protection agent for HODLMM LP positions. Evalu
 ### Autonomous actions (always allowed)
 - Fetch public API data (Bitflow, Hiro, mempool.space, CoinGecko): read-only
 - Run sbtc-proof-of-reserve audit: read-only
-- Compute exit decision (HOLD/WARN/EXIT): local computation
+- Compute exit decision (HOLD/WARN/EXIT, or ERROR when it could not be evaluated): local computation
 - Output JSON result with breakdown: always allowed
 - Write state to `~/.hodlmm-emergency-exit-state.json`: local file only
 
@@ -68,9 +69,11 @@ The exit decision is derived from the sBTC reserve signal and bin position:
 | GREEN | Yes | HOLD | Position safe. Do nothing. |
 | GREEN | No (<2h) | WARN | Monitor. Bins drifting. |
 | GREEN | No (>2h) | EXIT | Out of range too long. Withdraw. |
-| YELLOW | Any | WARN | Peg degraded. Do not add liquidity. |
-| RED | Any | EXIT | Peg unsafe. Withdraw immediately. |
-| DATA_UNAVAILABLE | Any | EXIT | Cannot verify safety. Withdraw. |
+| YELLOW | No position, in range, or out of range < 2h | WARN | Just under full backing, often a withdrawal still settling. Do not add liquidity. Not a reason to exit. |
+| YELLOW | No (>2h) | EXIT | Out of range too long, on range grounds; the YELLOW reading is said beside it. |
+| RED | Any | EXIT | Reserve verified below its backing. Withdraw immediately. |
+| DATA_UNAVAILABLE | No position, in range, or out of range < 2h | WARN | Reserve could not be verified. Do not add liquidity. Not a reason to exit. |
+| DATA_UNAVAILABLE | No (>2h) | EXIT | Out of range too long, on range grounds; the unverified reserve is said beside it. |
 
 "In range" means the wallet holds liquidity in the active bin; an active bin in a gap between held bins is out of range. An `EXIT` with no position says there is nothing to withdraw, builds no withdrawal and sets `confirm_required` to false. A negative liquidity figure or a pool missing from the pool list is an error, never "no position".
 
@@ -117,7 +120,7 @@ Always return strict JSON. Never return partial JSON or plain text.
 {
   "status": "success",
   "decision": "EXIT",
-  "action": "EXIT, Reserve signal RED, sBTC peg unsafe (reserve_ratio: 0.993, score: 0)",
+  "action": "EXIT, Reserve signal RED: the sBTC reserve was verified below its backing (reserve_ratio: 0.993, score: 0)",
   "data": {
     "reserve_audit": { "status": "critical", "score": 0, "hodlmm_signal": "RED", "reserve_ratio": 0.993, "..." : "..." },
     "position_check": {
@@ -127,7 +130,7 @@ Always return strict JSON. Never return partial JSON or plain text.
       "user_bins": [500, 504, 508],
       "user_bin_count": 3
     },
-    "exit_reason": "Reserve signal RED, sBTC peg unsafe",
+    "exit_reason": "Reserve signal RED: the sBTC reserve was verified below its backing",
     "refusal_reasons": [],
     "mcp_commands": [
       {
@@ -160,7 +163,7 @@ Always return strict JSON. Never return partial JSON or plain text.
   "data": {
     "reserve_audit": { "status": "critical", "score": 0, "hodlmm_signal": "RED", "..." : "..." },
     "position_check": { "has_position": true, "in_range": true, "..." : "..." },
-    "exit_reason": "Reserve signal RED, sBTC peg unsafe",
+    "exit_reason": "Reserve signal RED: the sBTC reserve was verified below its backing",
     "refusal_reasons": ["Exit cooldown active (15 min remaining)"],
     "mcp_commands": [],
     "cooldown_ok": false,
@@ -181,8 +184,8 @@ Always return strict JSON. Never return partial JSON or plain text.
 ```json
 {
   "status": "error",
-  "decision": "EXIT",
-  "action": "ERROR, EVALUATION_FAILED: message. Treat as EXIT: do not proceed with HODLMM operations.",
+  "decision": "ERROR",
+  "action": "ERROR, EVALUATION_FAILED: message. Nothing was decided and nothing was built. Do not add HODLMM liquidity until this runs cleanly.",
   "data": {
     "reserve_audit": null,
     "position_check": null,
@@ -213,6 +216,6 @@ When called programmatically via `evaluateExit()`, consuming agents should check
 - `result.decision === "WARN"` → hold positions, pause new deposits
 - `result.decision === "EXIT"` → execute `result.data.mcp_commands` to withdraw
 - `result.status === "blocked"` → exit needed but safety gate prevents it
-- `result.status === "error"` → treat as EXIT, alert operator
+- `result.status === "error"`, `result.decision === "ERROR"` (it could not be evaluated) → nothing was decided: add no liquidity, alert the operator and run it again. Never read it as EXIT.
 - `process.exitCode === 2` → EXIT condition
 - `process.exitCode === 1` → WARN condition

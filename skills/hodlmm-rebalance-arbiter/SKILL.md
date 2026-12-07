@@ -24,7 +24,7 @@ It evaluates the same dimensions as hodlmm-bin-guardian and sbtc-proof-of-reserv
 | Scenario | Decision |
 |---|---|
 | All GREEN | **REBALANCE**: safe to move |
-| Reserve YELLOW | **REBALANCE**: acceptable risk |
+| Reserve YELLOW | **BLOCKED**: waits until the reserve reads GREEN, as the engine's rebalance does |
 | Any RED | **BLOCKED**: specific reason provided |
 | Any ERROR | **DEGRADED**: fix data sources first |
 | Bins in range | **IN_RANGE**, no rebalance needed |
@@ -45,7 +45,7 @@ v2 note: The original submission included a third signal (Bitcoin tenure timing)
 
 - **Read-only**, never executes transactions, never moves funds
 - **Fail-safe default**: missing, malformed, or stale data always pushes toward WAIT or DEGRADED, never toward REBALANCE
-- **Double YELLOW = WAIT**: one caution signal is acceptable risk; two simultaneous caution signals mean the environment is degrading and action should be deferred
+- **Reserve YELLOW = BLOCKED**: a rebalance moves sBTC exposure, so it waits until the reserve reads GREEN, as `stacks-alpha-engine` refuses `rebalance` until then. Withdrawing is never held back by this skill.
 - **Silence locks the gate**: you need 2 positive signals to unlock REBALANCE; any gap in data blocks action
 - **No API keys required**: all data from public Bitflow, Hiro, and mempool.space endpoints
 - **Structured exit codes**: 0 (rebalance/in_range), 1 (blocked), 3 (degraded/error)
@@ -53,7 +53,7 @@ v2 note: The original submission included a third signal (Bitcoin tenure timing)
 ## Commands
 
 ### `doctor`
-Verifies all 8 data sources: Bitflow Quotes, Bitflow App, Bitflow Bins, Hiro Stacks, sBTC Registry, sBTC Supply Contract, mempool.space, and bech32m self-test.
+Runs 8 checks: Bitflow Quotes, Bitflow App, Bitflow Bins, Hiro Stacks, the sBTC registry's current signer set, the sBTC supply as an (ok uint), mempool.space, and the signers' address derivation on sBTC's own test key set.
 
 ```bash
 bun run skills/hodlmm-rebalance-arbiter/hodlmm-rebalance-arbiter.ts doctor
@@ -131,12 +131,12 @@ In `bin_guardian`, `slippage_pct`, `tvl_usd`, `volume_24h_usd` and `apr_24h_pct`
 {
   "status": "ok",
   "decision": "BLOCKED",
-  "reason": "Rebalance needed but blocked, sBTC peg unhealthy (ratio: 0.9820). Moving capital during de-peg risks value loss.",
+  "reason": "Rebalance needed but blocked: the sBTC reserve was verified below its backing (ratio: 0.9820). Moving capital while sBTC is short of bitcoin risks value loss.",
   "signals": {
     "bin_guardian": { "color": "RED", "needs_rebalance": true },
-    "sbtc_reserve": { "color": "RED", "reserve_ratio": 0.982, "recommendation": "sBTC under-collateralized. Do not rebalance into sBTC-paired pools." }
+    "sbtc_reserve": { "color": "RED", "reserve_ratio": 0.982, "recommendation": "sBTC reserve verified below its backing: ... Do not rebalance into sBTC-paired pools." }
   },
-  "blockers": ["sbtc_reserve: RED, reserve ratio 0.9820, peg unhealthy"],
+  "blockers": ["sbtc_reserve: RED, reserve ratio 0.9820, verified below its backing"],
   "retry_after": "2026-04-02T01:15:00.000Z"
 }
 ```
@@ -150,9 +150,9 @@ In `bin_guardian`, `slippage_pct`, `tvl_usd`, `volume_24h_usd` and `apr_24h_pct`
 | Bitflow Bins API | `/api/quotes/v1/bins/{pool_id}` | bin_guardian: active bin, prices |
 | Bitflow User Positions | `/api/app/v1/users/{addr}/positions/{pool}/bins` | bin_guardian: LP bin positions |
 | Hiro Node Info | `/v2/info` | sbtc_reserve: block heights |
-| sBTC Contract | `call-read/get-total-supply` | sbtc_reserve: circulating supply |
-| sBTC Registry | `call-read/get-current-aggregate-pubkey` | sbtc_reserve: signer pubkey |
-| mempool.space | `/api/address/{addr}` | sbtc_reserve: BTC reserve balance |
+| sBTC Contract | `call-read/get-total-supply` | sbtc_reserve: circulating supply, an (ok uint) |
+| sBTC Registry | `call-read/get-current-signer-data` | sbtc_reserve: the current signer set and threshold |
+| mempool.space | `/api/address/{addr}` | sbtc_reserve: BTC at the signers' address |
 
 ## HODLMM integration
 
@@ -171,6 +171,6 @@ The arbiter sits between monitoring and action. Without it, monitoring skills ou
 ## Known constraints
 
 - Read-only: outputs a decision but cannot execute the rebalance itself. The LP or a future executor skill acts on the verdict.
-- sBTC reserve check uses the full Golden Chain derivation (aggregate pubkey → P2TR address → BTC balance). If the sbtc-registry contract changes its pubkey format, the derivation will fail gracefully (ERROR → DEGRADED).
+- The sBTC reserve is read where the signers hold it: the registry's current signer set gives a script-path taproot address, built as sBTC builds it (sBTC signer release 1.4.0 onward), checked first on sBTC's own test key set. The registry's aggregate key names an older address the signers emptied on 20 October 2026 and is not used. A reading that cannot be verified, including an address holding under half the supply as during a signer change, is ERROR → DEGRADED with the reason, never RED. A withdrawal still settling is YELLOW, never RED: sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks, and only a gap those payouts leave under 99.5% is RED. Payouts are not matched to withdrawal requests, so YELLOW says they cannot yet be told apart from a loss. The payouts never make GREEN, and a history that cannot be read is ERROR.
 - v2 removed the tenure signal after community review (PR #125 feedback from @JakeBlockchain) identified a flawed premise. The skill is leaner and every remaining signal is defensible.
 - The arbiter requires `--wallet`: it cannot make a rebalance decision without knowing which bins the LP holds.

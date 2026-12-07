@@ -538,8 +538,8 @@ function cvContractPrincipal(contractId: string): string {
 
 // ── Dollar prices: two live sources that agree ─────────────────────────────────
 //
-// stacks-alpha-engine and zbg-yield-scout keep this block word for word (skills are installed one directory at a
-// time), and a test runs both on the same answers.
+// stacks-alpha-engine, zbg-yield-scout and sbtc-proof-of-reserve keep this block word for word (skills are installed
+// one directory at a time); tests check that the copies match and run them on the same answers.
 
 /**
  * A dollar price is used only when two live sources agree on it: Bitflow's app pool list and CoinGecko. They must be

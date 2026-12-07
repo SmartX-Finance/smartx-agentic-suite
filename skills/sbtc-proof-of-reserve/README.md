@@ -1,6 +1,8 @@
 # Day 5: feat(sbtc-proof-of-reserve): v2 added fixes
 > **Original PR:** https://github.com/BitflowFinance/bff-skills/pull/97 (closed, archived here)
 
+> **Since 7 December 2026 the reserve is read where it is.** sBTC signer release 1.4.0 (Bitcoin block 972,295, October 2026) moved the reserve to a script-path taproot address built from the registry's current signer set. The derivation below from the registry's aggregate key named the older address, which the signers emptied on 20 October 2026, so this skill reported "0.00%" and RED against a fully backed sBTC (1,131.94 BTC for 1,131.94 sBTC). It now reads `get-current-signer-data`, builds the address as sBTC does, checks that construction on sBTC's own test key set first, reads the supply only as the contract's `(ok uint)` (Hiro's token metadata was stale at 2,481.83), and takes the peg only from Bitflow's sBTC price and CoinGecko's Bitcoin price when the two agree within 3%. A reserve it cannot verify is `DATA_UNAVAILABLE` with the reason, never RED and never advice to exit. A withdrawal still settling (paid out in bitcoin, its sBTC not yet burned) reads `YELLOW` with the payout named, never `RED`; only a gap that outlasts 24 Bitcoin blocks of payouts is `RED`. `SKILL.md` and `AGENT.md` describe the current behaviour; the outputs below are the original submission's.
+
 ## Skill Name
 
 sbtc-proof-of-reserve
@@ -141,16 +143,16 @@ Frontmatter manually verified against registry spec:
 
 - Read-only, no transactions submitted, no funds moved.
 - Mainnet only. All endpoints target Bitcoin and Stacks mainnet production infrastructure.
-- Returns `DATA_UNAVAILABLE` (treated as RED) if any data source is unreachable, never returns a false `GREEN`.
-- `status` field guaranteed to agree with `hodlmm_signal` via signal-floor clamp (v2 fix #1).
-- CoinGecko used only for BTC/USD display: core reserve ratio computed from on-chain data only.
-- CoinGecko 429 rate limit handled with 1s retry backoff (v2 fix #5).
+- Returns `DATA_UNAVAILABLE` if the reserve cannot be verified, with the reason: never a false `GREEN`, and never a false `RED` or advice to exit either.
+- `status` field guaranteed to agree with `hodlmm_signal` via signal-floor clamp (v2 fix #1); only a verified `RED` is critical.
+- Prices are used only for the peg figure: core reserve ratio computed from on-chain data only.
+- A throttled answer (HTTP 429) is a failed read, said as one, never retried.
 
 ## Known constraints or edge cases
 
-- `reserve_ratio` returns `0` (not `null`) when sBTC supply is 0: triggers `RED` signal (safe default).
-- CoinGecko free tier: 10-30 req/min. In multi-agent hot-loop scenarios, the 429 retry handles rate limits but sustained abuse will degrade to `DATA_UNAVAILABLE`.
-- Bitflow sBTC/pBTC pool is the preferred price source. If unavailable, falls back to sBTC/STX derived via CoinGecko STX/USD: slightly less accurate.
+- A supply of 0, or one that cannot be read, is `DATA_UNAVAILABLE` with `reserve_ratio: null`, never a ratio of 0.
+- CoinGecko free tier: 10-30 req/min. A throttled CoinGecko leaves the peg figure out and says why; the reserve reading does not depend on it.
+- The peg compares Bitflow's sBTC price with CoinGecko's Bitcoin price, only when the two agree within 3%. The thin sBTC/pBTC pool is no longer read.
 - `import.meta.main` guard means importing `runAudit()` as a module does not trigger CLI side effects.
 
 ## PR Description

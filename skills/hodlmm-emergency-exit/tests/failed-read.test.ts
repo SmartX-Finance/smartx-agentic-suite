@@ -69,15 +69,15 @@ const RED = {
 } as never;
 
 /**
- * The person was told the read failed: an error, saying so, and never "no position" or a calm HOLD. Nor that an
- * exit was triggered: nothing was measured, so nothing triggered.
+ * The person was told the read failed: an error, saying so, and never "no position" or a calm HOLD. Nor an exit of
+ * any kind, triggered or to "treat as": nothing was measured, so the decision is ERROR.
  */
 function saysCouldNotRead(r: Awaited<ReturnType<typeof exitFor>>): boolean {
   return r.status === "error"
     && /could not read/i.test(r.action)
     && !/no hodlmm position/i.test(r.action)
-    && !/exit triggered/i.test(r.action)
-    && r.decision !== "HOLD"
+    && !/\bEXIT\b/i.test(r.action)
+    && r.decision === "ERROR"
     && r.data.position_check === null;
 }
 
@@ -315,7 +315,7 @@ describe("what the verdict says beside the reserve and the pool", () => {
     // first, so a pool missing from it is an error, never "No HODLMM position found".
     const r = await exitFor({ status: 404, body: { detail: `Pool dlmm_99 not found or user ${WALLET} has no pool bins` } }, ACTIVE, GREEN, "dlmm_99");
     expect(r.status).toBe("error");
-    expect(r.decision).not.toBe("HOLD");
+    expect(r.decision).toBe("ERROR");
     expect(r.action).not.toMatch(/no hodlmm position/i);
   });
 });

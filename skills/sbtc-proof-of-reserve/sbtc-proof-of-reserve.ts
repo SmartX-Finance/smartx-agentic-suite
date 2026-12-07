@@ -1,14 +1,17 @@
 #!/usr/bin/env bun
 /**
  * sBTC Proof of Reserve
- * Proof-of-Reserve auditor for sBTC/BTC peg integrity.
+ * Is every sBTC backed by bitcoin the signers hold? Read from the chain, checked, never assumed.
  *
- * Golden Chain:
- *   1. Fetch aggregate-pubkey from sbtc-registry (Stacks mainnet)
- *   2. Derive the P2TR signer address via BIP-341 taproot key tweak
- *   3. Query confirmed BTC balance at that address (mempool.space)
- *   4. Query total circulating sBTC supply (sbtc-token contract)
- *   5. Output reserve_ratio, hodlmm_signal, and a 0-100 peg health score
+ * The chain of reads:
+ *   1. The sBTC registry's current signer set and threshold (Stacks mainnet, get-current-signer-data)
+ *   2. The address they give: sBTC's own script-path taproot construction, checked first on sBTC's test key set
+ *   3. The confirmed bitcoin at that address (mempool.space)
+ *   4. sBTC in circulation (the sbtc-token contract's get-total-supply)
+ *   5. reserve_ratio, hodlmm_signal and a 0 to 100 health score, or "could not verify" with the reason
+ *
+ * The sBTC price beside it is Bitflow's, used only when it agrees with CoinGecko's Bitcoin price within 3% and
+ * CoinGecko's figure is under 180 seconds old (the same rule as the scout and the engine).
  *
  * Importable:
  *   import { runAudit } from "../sbtc-proof-of-reserve/sbtc-proof-of-reserve.ts"
@@ -22,325 +25,875 @@
  * Mainnet only. Read-only. No transactions.
  */
 
-import { createHash } from "crypto";
+import { createHash, createHmac } from "crypto";
 import { Command }    from "commander";
 import * as ecc       from "tiny-secp256k1";
 
 // ── Mainnet API endpoints ───────────────────────────────────────────────────
-const HIRO_API       = "https://api.mainnet.hiro.so";
-const BITFLOW_TICKER = "https://bitflow-sdk-api-gateway-7owjsmt8.uc.gateway.dev/ticker";
-const MEMPOOL_API    = "https://mempool.space/api";
-const COINGECKO_API  = "https://api.coingecko.com/api/v3";
-
-// sBTC contracts: Stacks mainnet
-const SBTC_CONTRACT      = "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token";
-const SBTC_REGISTRY      = "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4";
-const SBTC_REGISTRY_NAME = "sbtc-registry";
-const SBTC_DECIMALS      = 8;
-
-// ── HODLMM signal thresholds (reserve_ratio = btc_reserve / sbtc_circulating)
-const THRESHOLD_GREEN  = 0.999; // ≥ GREEN: safe for HODLMM entry
-const THRESHOLD_YELLOW = 0.995; // ≥ YELLOW: hold, do not add liquidity; < GREEN
+const HIRO_API    = "https://api.mainnet.hiro.so";
+const MEMPOOL_API = "https://mempool.space/api";
+const FETCH_TIMEOUT_MS = 15_000;
+const USER_AGENT = "bff-skills/sbtc-proof-of-reserve";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 export type HodlmmSignal = "GREEN" | "YELLOW" | "RED" | "DATA_UNAVAILABLE";
 
 export interface ReserveBreakdown {
-  price_deviation_pct:  number;
-  reserve_ratio:        number;   // btc_reserve / sbtc_circulating (≥ 1.0 = healthy)
-  mempool_congestion:   string;   // low | medium | high
-  fee_sat_vb:           number;
-  stacks_block_height:  number;
-  btc_block_height:     number;
-  sbtc_circulating:     number;   // sBTC in BTC terms
-  btc_reserve:          number;   // confirmed BTC at signer P2TR wallet
-  signer_address:       string;   // derived P2TR address (bc1p...)
-  btc_price_usd:        number;
-  sbtc_price_usd:       number;
+  /** Bitflow's sBTC price against CoinGecko's Bitcoin price, in percent. Null when the two did not agree or were not read. */
+  price_deviation_pct:  number | null;
+  reserve_ratio:        number;   // btc_reserve / sbtc_circulating (1.0 or more is fully backed)
+  /** low, medium or high, from mempool.space's fastest fee; null when it was not read. */
+  mempool_congestion:   string | null;
+  fee_sat_vb:           number | null;
+  stacks_block_height:  number | null;
+  btc_block_height:     number | null;
+  sbtc_circulating:     number;   // sBTC in circulation, from the token contract
+  btc_reserve:          number;   // confirmed BTC at the signers' address
+  signer_address:       string;   // the signers' address, derived from the registry's signer set
+  /** CoinGecko's Bitcoin price, when it agreed with Bitflow's sBTC price. */
+  btc_price_usd:        number | null;
+  /** Bitflow's sBTC price, when it agreed with CoinGecko's Bitcoin price. */
+  sbtc_price_usd:       number | null;
+  /** What the peg figure compares, or "none" and why there is no figure. */
   peg_source:           string;
 }
 
 export interface AuditResult {
   status:         "ok" | "warning" | "critical" | "error";
-  score:          number;                          // 0-100
+  /** 0 to 100 on a verified reading; null when the reserve could not be verified. */
+  score:          number | null;
   risk_level:     "low" | "medium" | "high" | "unknown";
   hodlmm_signal:  HodlmmSignal;
-  reserve_ratio:  number | null;                   // btc_reserve / sbtc_circulating
+  reserve_ratio:  number | null;                   // btc_reserve / sbtc_circulating, verified readings only
   breakdown:      ReserveBreakdown | null;
   recommendation: string;
   alert:          boolean;
   error?:         string;
 }
 
-// ── Bech32m helpers (P2TR address derivation, no external lib) ─────────────
-const BECH32M_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-const BECH32M_CONST   = 0x2bc830a3;
+/** The sBTC peg: Bitflow's sBTC price against CoinGecko's Bitcoin price, only when the two agree. */
+export type PegReading =
+  | { sbtc_usd: number; btc_usd: number; deviation_pct: number; why: null }
+  | { sbtc_usd: null; btc_usd: null; deviation_pct: null; why: string };
 
-function _bech32mPolymod(values: number[]): number {
-  const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+export type Fees = { fastestFee: number; congestion: "low" | "medium" | "high" };
+export type Heights = { stacks: number; btc: number };
+
+// ── Dollar prices: two live sources that agree ─────────────────────────────────
+//
+// stacks-alpha-engine, zbg-yield-scout and sbtc-proof-of-reserve keep this block word for word (skills are installed
+// one directory at a time); tests check that the copies match and run them on the same answers.
+
+/**
+ * A dollar price is used only when two live sources agree on it: Bitflow's app pool list and CoinGecko. They must be
+ * less than this many percent apart, measured against the lower figure. Read 7 December 2026: the live coins sat
+ * 0.02% to 0.8% apart, while a frozen feed sat 57% above the market and Bitflow's ZEST was 101% from CoinGecko's.
+ *
+ * What the check proves differs by coin. For sBTC (checked against Bitcoin) and STX the two sources are independent.
+ * For USDCx, USDh, stSTX and LEO, CoinGecko takes its figure from Bitflow's own markets, so there the check catches a
+ * frozen or broken feed, not a wrong Bitflow market.
+ */
+export const PRICE_AGREEMENT_PCT = 3;
+
+/** The oldest CoinGecko's figure may be, by its own publish time, and still count as live. */
+export const PRICE_MAX_AGE_S = 180;
+
+/** How far ahead of this clock CoinGecko's publish time may be: clocks drift by seconds, never by minutes. */
+export const PRICE_CLOCK_ALLOWANCE_S = 10;
+
+const PRICE_TIMEOUT_MS = 10_000;
+const BITFLOW_POOLS_URL = "https://bff.bitflowapis.finance/api/app/v1/pools";
+const COINGECKO_PRICE_URL = "https://api.coingecko.com/api/v3/simple/price";
+
+/**
+ * Each coin's two sources: the contract Bitflow's pool list names it by, and its CoinGecko id. sBTC is checked against
+ * Bitcoin's own price, so an sBTC that strays from Bitcoin by the margin above has no price rather than a wrong one;
+ * STX is the chain's own coin; every other id was checked on 7 December 2026 against the Stacks contract CoinGecko
+ * lists for it. aeUSDC is in no Bitflow pool, so it has one source and never a price. sUSDh is valued from USDh's
+ * price and Hermetica's own rate.
+ */
+export const PRICE_SOURCES = {
+  sbtc: { name: "sBTC", bitflow: "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token", coingecko: "bitcoin" },
+  stx: { name: "STX", bitflow: "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.token-stx-v-1-2", coingecko: "blockstack" },
+  usdcx: { name: "USDCx", bitflow: "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx", coingecko: "usdcx-stacks" },
+  usdh: { name: "USDh", bitflow: "SPN5AKG35QZSK2M8GAMR4AFX45659RJHDW353HSG.usdh-token-v1", coingecko: "hermetica-usdh" },
+  ststx: { name: "stSTX", bitflow: "SP4SZE494VC2YC5JYG7AYFQ44F5Q4PYV7DVMDPBG.ststx-token", coingecko: "stacking-dao" },
+  zest: { name: "ZEST", bitflow: "SP1A27KFY4XERQCCRCARCYD1CC5N7M6688BSYADJ7.zest-token", coingecko: "zest-protocol" },
+  leo: { name: "LEO", bitflow: "SP1AY6K3PQV5MRT6R4S671NWW2FRVPKM0BR162CT6.leo-token", coingecko: "leopold" },
+} as const;
+export type PricedCoin = keyof typeof PRICE_SOURCES;
+
+/** Every coin's checked price or null, why each null one has none, and a source name for each coin priced. */
+export type CheckedPrices = {
+  usd: Record<PricedCoin, number | null>;
+  unread: Partial<Record<PricedCoin, string>>;
+  sources: string[];
+};
+
+/** One answer as it came back: its JSON body, or why there is none. */
+export type PriceAnswer = { body: unknown } | { failed: string };
+
+const positiveFinite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+
+/**
+ * Bitflow's pool list as contract to dollar price. A contract that any pool lists without a positive finite price,
+ * or that two pools list at different prices, is left out: a source that disagrees with itself is not one.
+ */
+export function bitflowPrices(body: unknown): Map<string, number> {
+  const out = new Map<string, number>();
+  const bad = new Set<string>();
+  const data = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>).data : undefined;
+  if (!Array.isArray(data)) return out;
+  for (const pool of data) {
+    const tokens = pool && typeof pool === "object" ? (pool as Record<string, unknown>).tokens : undefined;
+    if (!tokens || typeof tokens !== "object") continue;
+    for (const side of ["tokenX", "tokenY"]) {
+      const t = (tokens as Record<string, unknown>)[side];
+      const contract = t && typeof t === "object" ? (t as Record<string, unknown>).contract : undefined;
+      if (typeof contract !== "string") continue;
+      const price = (t as Record<string, unknown>).priceUsd;
+      if (!positiveFinite(price) || (out.has(contract) && out.get(contract) !== price)) bad.add(contract);
+      else out.set(contract, price);
+    }
+  }
+  for (const c of bad) out.delete(c);
+  return out;
+}
+
+/** CoinGecko's answer as id to dollar price and publish time in unix seconds. An entry missing either is left out. */
+export function coingeckoPrices(body: unknown): Map<string, { usd: number; at: number }> {
+  const out = new Map<string, { usd: number; at: number }>();
+  if (!body || typeof body !== "object" || Array.isArray(body)) return out;
+  for (const [id, entry] of Object.entries(body as Record<string, unknown>)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const { usd, last_updated_at: at } = entry as Record<string, unknown>;
+    if (positiveFinite(usd) && positiveFinite(at)) out.set(id, { usd, at });
+  }
+  return out;
+}
+
+/**
+ * One coin's price from its two figures: CoinGecko's, when both were read, CoinGecko's is at most PRICE_MAX_AGE_S
+ * old and at most PRICE_CLOCK_ALLOWANCE_S ahead of this clock, and the two are less than PRICE_AGREEMENT_PCT apart.
+ * Otherwise null, with the reason in words. Each test is written so that a NaN anywhere refuses.
+ */
+export function agreedPrice(
+  bitflow: number | undefined, coingecko: { usd: number; at: number } | undefined, nowS: number,
+): { usd: number; why: null } | { usd: null; why: string } {
+  if (!positiveFinite(bitflow)) return { usd: null, why: "Bitflow's pool list gave no price for it" };
+  if (!coingecko || !positiveFinite(coingecko.usd) || !positiveFinite(coingecko.at)) return { usd: null, why: "CoinGecko gave no price for it" };
+  const age = nowS - coingecko.at;
+  if (!(age >= -PRICE_CLOCK_ALLOWANCE_S && age <= PRICE_MAX_AGE_S)) {
+    return { usd: null, why: `CoinGecko's price was published ${Number.isFinite(age) ? Math.round(Math.abs(age)) : "an unknown number of"} seconds ${age < 0 ? "ahead of this clock" : "ago"}, more than ${age < 0 ? PRICE_CLOCK_ALLOWANCE_S : PRICE_MAX_AGE_S}` };
+  }
+  const apart = Math.abs(bitflow - coingecko.usd) / Math.min(bitflow, coingecko.usd) * 100;
+  if (!(apart < PRICE_AGREEMENT_PCT)) {
+    return { usd: null, why: `Bitflow ($${bitflow}) and CoinGecko ($${coingecko.usd}) are ${apart.toFixed(1)}% apart, not under ${PRICE_AGREEMENT_PCT}%` };
+  }
+  return { usd: coingecko.usd, why: null };
+}
+
+/** Every coin's price from the two answers. A failed answer leaves every coin null, with the reason it gave. */
+export function checkedPrices(bitflow: PriceAnswer, coingecko: PriceAnswer, nowS: number): CheckedPrices {
+  const b = "body" in bitflow ? bitflowPrices(bitflow.body) : new Map<string, number>();
+  const g = "body" in coingecko ? coingeckoPrices(coingecko.body) : new Map<string, { usd: number; at: number }>();
+  const usd = {} as Record<PricedCoin, number | null>;
+  const unread: Partial<Record<PricedCoin, string>> = {};
+  const sources: string[] = [];
+  for (const coin of Object.keys(PRICE_SOURCES) as PricedCoin[]) {
+    const src = PRICE_SOURCES[coin];
+    const p = "failed" in bitflow ? { usd: null, why: `Bitflow's pool list did not answer (${bitflow.failed})` }
+      : "failed" in coingecko ? { usd: null, why: `CoinGecko did not answer (${coingecko.failed})` }
+      : agreedPrice(b.get(src.bitflow), g.get(src.coingecko), nowS);
+    usd[coin] = p.usd;
+    if (p.usd === null) unread[coin] = p.why ?? "no price";
+    else sources.push(`checked-price-${coin}`);
+  }
+  return { usd, unread, sources };
+}
+
+/** One answer's JSON body, or why there is none. Never retried: a throttled answer is a failed read, said as one. */
+async function priceAnswer(url: string, fetcher: typeof fetch): Promise<PriceAnswer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PRICE_TIMEOUT_MS);
+  try {
+    const res = await fetcher(url, { signal: controller.signal, headers: { Accept: "application/json", "User-Agent": "bff-skills" } });
+    if (res.status === 429) return { failed: "throttled, HTTP 429" };
+    if (!res.ok) return { failed: `HTTP ${res.status}` };
+    try {
+      return { body: await res.json() };
+    } catch {
+      return { failed: "the answer was not JSON" };
+    }
+  } catch (e) {
+    return { failed: e instanceof Error && e.name === "AbortError" ? "timed out" : "the request failed" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Both sources, each asked once for this run, and every coin's checked price. `fetcher` is passed in only by tests. */
+export async function readCheckedPrices(fetcher: typeof fetch = fetch): Promise<CheckedPrices> {
+  const ids = Object.values(PRICE_SOURCES).map((s) => s.coingecko).join(",");
+  const [bitflow, coingecko] = await Promise.all([
+    priceAnswer(BITFLOW_POOLS_URL, fetcher),
+    priceAnswer(`${COINGECKO_PRICE_URL}?ids=${ids}&vs_currencies=usd&include_last_updated_at=true`, fetcher),
+  ]);
+  return checkedPrices(bitflow, coingecko, Date.now() / 1000);
+}
+// End of the shared dollar price block.
+
+// ── sBTC reserve: the signers' Bitcoin address, its balance, and the supply it backs ───────────────
+//
+// sbtc-proof-of-reserve, stacks-alpha-engine and hodlmm-rebalance-arbiter keep this block word for word (skills are
+// installed one directory at a time), and a test checks that the three copies match.
+//
+// Where the reserve is. Since sBTC signer release 1.4.0 (Bitcoin block 972,295, October 2026) the signers hold the
+// reserve at a taproot address that can only be spent through a script: the registry's current signer keys, each
+// moved along a fixed public derivation, in an "m of n" check, under an internal key nobody can sign for. The
+// registry's aggregate key still names the older single-key address, which the signers emptied on 20 October 2026,
+// so it is never read here. The construction is sBTC's own (signer_keys.rs in the sBTC repository).
+
+/** sBTC's registry and token contracts on Stacks mainnet. */
+export const RESERVE_REGISTRY = "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-registry";
+export const RESERVE_TOKEN = "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token";
+
+/** Bitcoin held over sBTC in circulation: GREEN at or above this. */
+export const RESERVE_GREEN = 0.999;
+
+/** YELLOW at or above this and below GREEN. Below it, a verified reading is RED. */
+export const RESERVE_YELLOW = 0.995;
+
+/**
+ * Below this share of the supply the reading is "could not verify", never RED. When the signers move to a new set,
+ * the registry names the new address before their sweep reaches it, so for a while it holds little or nothing; and
+ * anyone can send dust to an address. Neither says sBTC is unbacked.
+ */
+export const RESERVE_ROTATION_FLOOR = 0.5;
+
+/**
+ * Bitcoin blocks for which a payout from the signers' address still counts as a withdrawal settling. sBTC burns a
+ * withdrawal's sBTC only after its bitcoin is paid out and confirmed, so for a while the supply still counts sBTC whose
+ * bitcoin has left. Over all 5,740 withdrawals accepted from March 2025 to 7 December 2026 the burn came at most 19
+ * blocks after the payout (99.9% within 11), apart from one 0.000143 BTC payout at 243. A gap the payouts in this
+ * window do not cover is a real one, and a payout older than the window no longer counts, so a drain that leaves the
+ * address under YELLOW reads RED at most this many blocks after it confirms, unless other payouts in the window
+ * cover it.
+ */
+export const RESERVE_SETTLING_BLOCKS = 24;
+
+/** Pages of the address's confirmed history read for that window, 25 transactions each. More is not a reading. */
+const RESERVE_HISTORY_PAGES = 4;
+
+/** The internal key of the signers' address: the point sBTC fixes for this script version, which nobody can sign for. */
+export const SIGNERS_INTERNAL_KEY = "4a30b2e461b280c0b13a03799096ab1256589153fc4b9c8cead16dc0b6420697";
+
+/** Hashed with each signer key to give the chain code of its public derivation, m/0/0. */
+const SIGNER_CHAIN_CODE_DOMAIN = "sbtc/signer/chain-code/v1";
+
+/** All the bitcoin there will ever be, in satoshis: a balance above it is not a reading. */
+const RESERVE_MAX_SATS = 2_100_000_000_000_000;
+
+/** sBTC's own 2 of 3 test key set and the address sBTC gives for it, derived before any balance is read. */
+export const RESERVE_SELF_TEST = {
+  keys: [
+    "035249137286c077ccee65ecc43e724b9b9e5a588e3d7f51e3b62f9624c2a49e46",
+    "031a4d9f4903da97498945a4e01a5023a1d53bc96ad670bfe03adf8a06c52e6380",
+    "02007311430123d4cad97f4f7e86e023b28143130a18099ecf094d36fef0f6135c",
+  ],
+  threshold: 2,
+  address: "bc1pgn2zch7uryvp3egwcev36ggr79lvyacurg82thqah9w22mwnw76suyrzc8",
+} as const;
+
+/** One answer as it came back: its JSON body, or why there is none. */
+export type ReserveAnswer = { body: unknown } | { failed: string };
+
+/** The reads the reserve needs. Each skill passes its own; tests pass recorded answers. */
+export type ReserveIo = {
+  /** A read-only call with no arguments, answered as Hiro answers it: `{ okay, result }`. */
+  callRead(contractId: string, fn: string): Promise<ReserveAnswer>;
+  /** mempool.space's answer for one address. */
+  addressInfo(address: string): Promise<ReserveAnswer>;
+  /** mempool.space's chain tip height. */
+  tipHeight(): Promise<ReserveAnswer>;
+  /** mempool.space's confirmed transactions for one address, newest first, from after the txid named. */
+  addressTxs(address: string, afterTxid: string | null): Promise<ReserveAnswer>;
+};
+
+/** The registry's current signers: their 33-byte keys as hex, in its order, and how many must sign. */
+export type SignerSet = { keys: string[]; threshold: number };
+
+/**
+ * A verified reading with its figures, or the reason there is none. Never a figure from a read that failed.
+ * `paid_out_btc` is what the address paid to anywhere else in the last RESERVE_SETTLING_BLOCKS blocks, read only when
+ * its balance alone is under GREEN (null otherwise); `settling` is true when those payouts cover the gap.
+ */
+export type ReserveReading =
+  | {
+    verified: true; signal: "GREEN" | "YELLOW" | "RED"; ratio: number; btc_reserve: number; sbtc_circulating: number;
+    signer_address: string; paid_out_btc: number | null; settling: boolean;
+  }
+  | { verified: false; why: string; btc_reserve: null; sbtc_circulating: number | null; signer_address: string | null };
+
+type ReserveClarity =
+  | { type: "uint"; value: bigint }
+  | { type: "buff"; hex: string }
+  | { type: "ok" | "err"; value: ReserveClarity }
+  | { type: "list"; items: ReserveClarity[] }
+  | { type: "tuple"; fields: Map<string, ReserveClarity> }
+  | { type: "other" };
+
+/** One serialized Clarity value, read strictly: an unknown type, or bytes cut short, throws. */
+function reserveClarity(b: Buffer, start: number, depth: number): { value: ReserveClarity; end: number } {
+  let at = start;
+  const need = (n: number) => { if (at + n > b.length) throw new Error("cut short"); };
+  if (depth > 8) throw new Error("nested too deep");
+  need(1);
+  const tag = b[at++];
+  if (tag === 0x00 || tag === 0x01) {
+    need(16);
+    const value = BigInt("0x" + b.subarray(at, at + 16).toString("hex"));
+    return { value: tag === 0x01 ? { type: "uint", value } : { type: "other" }, end: at + 16 };
+  }
+  if (tag === 0x02 || tag === 0x0d || tag === 0x0e) {
+    need(4);
+    const n = b.readUInt32BE(at);
+    need(4 + n);
+    return { value: tag === 0x02 ? { type: "buff", hex: b.subarray(at + 4, at + 4 + n).toString("hex") } : { type: "other" }, end: at + 4 + n };
+  }
+  if (tag === 0x03 || tag === 0x04 || tag === 0x09) return { value: { type: "other" }, end: at };
+  if (tag === 0x05) {
+    need(21);
+    return { value: { type: "other" }, end: at + 21 };
+  }
+  if (tag === 0x06) {
+    need(22);
+    need(22 + b[at + 21]);
+    return { value: { type: "other" }, end: at + 22 + b[at + 21] };
+  }
+  if (tag === 0x07 || tag === 0x08 || tag === 0x0a) {
+    const inner = reserveClarity(b, at, depth + 1);
+    return { value: tag === 0x0a ? { type: "other" } : { type: tag === 0x07 ? "ok" : "err", value: inner.value }, end: inner.end };
+  }
+  if (tag === 0x0b || tag === 0x0c) {
+    need(4);
+    const n = b.readUInt32BE(at);
+    at += 4;
+    const items: ReserveClarity[] = [];
+    const fields = new Map<string, ReserveClarity>();
+    for (let i = 0; i < n; i++) {
+      let name = "";
+      if (tag === 0x0c) {
+        need(1);
+        need(1 + b[at]);
+        name = b.subarray(at + 1, at + 1 + b[at]).toString("latin1");
+        at += 1 + b[at];
+        if (fields.has(name)) throw new Error(`the field ${name} twice`);
+      }
+      const r = reserveClarity(b, at, depth + 1);
+      if (tag === 0x0c) fields.set(name, r.value);
+      else items.push(r.value);
+      at = r.end;
+    }
+    return { value: tag === 0x0b ? { type: "list", items } : { type: "tuple", fields }, end: at };
+  }
+  throw new Error(`a Clarity type 0x${tag.toString(16)} this does not read`);
+}
+
+/** A read-only call's value, or why there is none. The result must be exactly one value, with nothing after it. */
+function reserveCallResult(answer: ReserveAnswer, who: string): { value: ReserveClarity } | { why: string } {
+  if ("failed" in answer) return { why: `${who} did not answer (${answer.failed})` };
+  const body = answer.body;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { why: `${who} gave no result` };
+  const { okay, result } = body as Record<string, unknown>;
+  if (okay !== true) return { why: `${who} refused the call` };
+  if (typeof result !== "string" || !/^0x(?:[0-9a-fA-F]{2})+$/.test(result)) return { why: `${who} gave a result that is not hex` };
+  const bytes = Buffer.from(result.slice(2), "hex");
+  try {
+    const read = reserveClarity(bytes, 0, 0);
+    if (read.end !== bytes.length) return { why: `${who} gave a result with bytes after its value` };
+    return { value: read.value };
+  } catch (e) {
+    return { why: `${who} gave a result that could not be read (${e instanceof Error ? e.message : String(e)})` };
+  }
+}
+
+/** sBTC in circulation from the token's get-total-supply: an (ok uint) above zero, in sBTC. Anything else is a reason. */
+export function parseSupply(answer: ReserveAnswer): { sbtc: number } | { why: string } {
+  const read = reserveCallResult(answer, "sBTC's token contract");
+  if ("why" in read) return read;
+  const v = read.value;
+  if (v.type !== "ok") return { why: "sBTC's token contract gave a supply that is not (ok uint)" };
+  const units = v.value;
+  if (units.type !== "uint") return { why: "sBTC's token contract gave a supply that is not (ok uint)" };
+  if (units.value <= 0n) return { why: "sBTC's token contract gave a supply of zero" };
+  if (units.value > BigInt(Number.MAX_SAFE_INTEGER)) return { why: "sBTC's token contract gave a supply too large to read exactly" };
+  return { sbtc: Number(units.value) / 1e8 };
+}
+
+/**
+ * The registry's current signer set from get-current-signer-data: 1 to 16 distinct valid public keys and a
+ * threshold between 1 and their number, as sBTC itself requires. The aggregate key in the same answer is not used.
+ */
+export function parseSignerSet(answer: ReserveAnswer): SignerSet | { why: string } {
+  const read = reserveCallResult(answer, "sBTC's registry");
+  if ("why" in read) return read;
+  if (read.value.type !== "tuple") return { why: "sBTC's registry gave signer data that is not a tuple" };
+  const set = read.value.fields.get("current-signer-set");
+  const threshold = read.value.fields.get("current-signature-threshold");
+  if (!set || set.type !== "list") return { why: "sBTC's registry gave no signer set" };
+  if (!threshold || threshold.type !== "uint") return { why: "sBTC's registry gave no signature threshold" };
+  const keys: string[] = [];
+  for (const item of set.items) {
+    if (item.type !== "buff" || !/^0[23][0-9a-f]{64}$/.test(item.hex) || !ecc.isPoint(Buffer.from(item.hex, "hex"))) {
+      return { why: "sBTC's registry lists a signer key that is not a valid public key" };
+    }
+    if (keys.includes(item.hex)) return { why: "sBTC's registry lists a signer key twice" };
+    keys.push(item.hex);
+  }
+  if (keys.length < 1 || keys.length > 16) return { why: `sBTC's registry lists ${keys.length} signers, where sBTC allows 1 to 16` };
+  if (threshold.value < 1n || threshold.value > BigInt(keys.length)) {
+    return { why: `sBTC's registry gives a threshold of ${threshold.value} for ${keys.length} signers` };
+  }
+  return { keys, threshold: Number(threshold.value) };
+}
+
+/**
+ * The confirmed balance of the signers' address from mempool.space, in satoshis. The answer must be for that address,
+ * and its confirmed totals whole numbers that add up to a balance bitcoin can have.
+ */
+export function parseAddressBalance(answer: ReserveAnswer, address: string): { sats: number } | { why: string } {
+  if ("failed" in answer) return { why: `mempool.space did not answer for the signers' address ${address} (${answer.failed})` };
+  const body = answer.body;
+  if (!body || typeof body !== "object" || Array.isArray(body) || (body as Record<string, unknown>).address !== address) {
+    return { why: `mempool.space's answer was not for the signers' address ${address}` };
+  }
+  const stats = (body as Record<string, unknown>).chain_stats;
+  const { funded_txo_sum: funded, spent_txo_sum: spent } = stats && typeof stats === "object" ? stats as Record<string, unknown> : {} as Record<string, unknown>;
+  if (typeof funded !== "number" || typeof spent !== "number" || !Number.isInteger(funded) || !Number.isInteger(spent)
+    || !(spent >= 0) || !(funded >= spent) || !(funded - spent <= RESERVE_MAX_SATS)) {
+    return { why: `mempool.space gave confirmed totals for the signers' address ${address} that do not add up` };
+  }
+  return { sats: funded - spent };
+}
+
+/** mempool.space's chain tip: a whole block height above zero. */
+export function parseTipHeight(answer: ReserveAnswer): { height: number } | { why: string } {
+  if ("failed" in answer) return { why: `mempool.space did not give its chain tip (${answer.failed})` };
+  const h = answer.body;
+  if (typeof h !== "number" || !Number.isSafeInteger(h) || h <= 0) return { why: "mempool.space gave a chain tip that is not a block height" };
+  return { height: h };
+}
+
+/**
+ * One page of the address's confirmed history, newest first. Each transaction must be confirmed in a whole block, each
+ * input must say what it spends and each output carry a whole value. A transaction that spends from the address pays
+ * out every output that does not return to it; one that does not spend from it pays out nothing.
+ */
+export function parsePayoutPage(answer: ReserveAnswer, address: string): { txs: { txid: string; height: number; paid: number }[] } | { why: string } {
+  if ("failed" in answer) return { why: `mempool.space did not give the history of the signers' address ${address} (${answer.failed})` };
+  const bad = { why: `mempool.space gave a history for the signers' address ${address} that does not check` };
+  if (!Array.isArray(answer.body)) return bad;
+  const txs: { txid: string; height: number; paid: number }[] = [];
+  for (const t of answer.body) {
+    const { txid, status, vin, vout } = t && typeof t === "object" ? t as Record<string, unknown> : {} as Record<string, unknown>;
+    const height = status && typeof status === "object" && (status as Record<string, unknown>).confirmed === true
+      ? (status as Record<string, unknown>).block_height : undefined;
+    if (typeof txid !== "string" || !/^[0-9a-f]{64}$/.test(txid) || !Number.isSafeInteger(height) || !Array.isArray(vin) || !Array.isArray(vout)) return bad;
+    if (txs.length > 0 && (height as number) > txs[txs.length - 1].height) return bad;
+    let spends = false;
+    for (const input of vin) {
+      const prev = input && typeof input === "object" ? (input as Record<string, unknown>).prevout : undefined;
+      if (!prev || typeof prev !== "object") return bad;
+      if ((prev as Record<string, unknown>).scriptpubkey_address === address) spends = true;
+    }
+    let paid = 0;
+    for (const output of vout) {
+      const value = output && typeof output === "object" ? (output as Record<string, unknown>).value : undefined;
+      if (!Number.isSafeInteger(value) || (value as number) < 0) return bad;
+      if ((output as Record<string, unknown>).scriptpubkey_address !== address) paid += value as number;
+    }
+    txs.push({ txid, height: height as number, paid: spends ? paid : 0 });
+  }
+  return { txs };
+}
+
+/** One signer's key as it signs for the reserve: the registry key moved along m/0/0, its x coordinate. */
+export function signerSigningKey(compressedHex: string): Buffer {
+  let key: Uint8Array = Buffer.from(compressedHex, "hex");
+  let chain: Buffer = createHash("sha256").update(SIGNER_CHAIN_CODE_DOMAIN).update(key).digest();
+  for (let step = 0; step < 2; step++) {
+    const i = createHmac("sha512", chain).update(key).update(Buffer.from([0, 0, 0, 0])).digest();
+    const child = ecc.pointAddScalar(key, i.subarray(0, 32), true);
+    if (!child) throw new Error("a signer key did not derive");
+    key = child;
+    chain = i.subarray(32);
+  }
+  return Buffer.from(key.subarray(1));
+}
+
+/** The signers' spending script: their keys sorted, one CHECKSIG then CHECKSIGADD each, then the threshold, NUMEQUAL. */
+export function signersScript(set: SignerSet): Buffer {
+  const keys = set.keys.map(signerSigningKey).sort(Buffer.compare);
+  if (keys.length < 1 || keys.length > 16 || !(set.threshold >= 1 && set.threshold <= keys.length)) throw new Error("not a signer set sBTC allows");
+  if (keys.some((k, i) => i > 0 && k.equals(keys[i - 1]))) throw new Error("two signer keys are the same");
+  const parts = keys.map((k, i) => Buffer.concat([Buffer.from([0x20]), k, Buffer.from([i === 0 ? 0xac : 0xba])]));
+  return Buffer.concat([...parts, Buffer.from([0x50 + set.threshold, 0x9c])]);
+}
+
+function reserveTaggedHash(tag: string, data: Buffer): Buffer {
+  const t = createHash("sha256").update(tag).digest();
+  return createHash("sha256").update(t).update(t).update(data).digest();
+}
+
+/** A mainnet witness version 1 address for a 32-byte program, in bech32m. */
+function reserveBech32m(program: Uint8Array): string {
+  const charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+  const words = [1];
+  let acc = 0;
+  let bits = 0;
+  for (const byte of program) {
+    acc = ((acc << 8) | byte) & 0xfff;
+    bits += 8;
+    while (bits >= 5) { bits -= 5; words.push((acc >> bits) & 31); }
+  }
+  if (bits > 0) words.push((acc << (5 - bits)) & 31);
+  const gen = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
   let chk = 1;
-  for (const v of values) {
-    const b = chk >> 25;
+  for (const v of [3, 3, 0, 2, 3, ...words, 0, 0, 0, 0, 0, 0]) {
+    const top = chk >>> 25;
     chk = ((chk & 0x1ffffff) << 5) ^ v;
-    for (let i = 0; i < 5; i++) if ((b >> i) & 1) chk ^= GEN[i];
+    for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk ^= gen[i];
   }
-  return chk;
+  chk ^= 0x2bc830a3;
+  const checksum = Array.from({ length: 6 }, (_, i) => (chk >>> (5 * (5 - i))) & 31);
+  return "bc1" + [...words, ...checksum].map((w) => charset[w]).join("");
 }
 
-function _bech32mHrpExpand(hrp: string): number[] {
-  const ret: number[] = [];
-  for (let i = 0; i < hrp.length; i++) ret.push(hrp.charCodeAt(i) >> 5);
-  ret.push(0);
-  for (let i = 0; i < hrp.length; i++) ret.push(hrp.charCodeAt(i) & 31);
-  return ret;
+/** The address that holds the reserve for a signer set: one script leaf under SIGNERS_INTERNAL_KEY. */
+export function signersAddress(set: SignerSet): string {
+  const script = signersScript(set);
+  const size = script.length < 0xfd ? Buffer.from([script.length]) : Buffer.from([0xfd, script.length & 0xff, script.length >> 8]);
+  const leaf = reserveTaggedHash("TapLeaf", Buffer.concat([Buffer.from([0xc0]), size, script]));
+  const internal = Buffer.from(SIGNERS_INTERNAL_KEY, "hex");
+  const output = ecc.xOnlyPointAddTweak(internal, reserveTaggedHash("TapTweak", Buffer.concat([internal, leaf])));
+  if (!output) throw new Error("the taproot tweak failed");
+  return reserveBech32m(output.xOnlyPubkey);
 }
 
-function _convertBits(data: Uint8Array, fromBits: number, toBits: number): number[] {
-  let acc = 0, bits = 0;
-  const result: number[] = [];
-  const maxV = (1 << toBits) - 1;
-  for (const value of data) {
-    acc = (acc << fromBits) | value;
-    bits += fromBits;
-    while (bits >= toBits) {
-      bits -= toBits;
-      result.push((acc >> bits) & maxV);
-    }
+/** Null when the derivation gives sBTC's own address for its test key set; otherwise what went wrong. */
+export function reserveSelfTest(derive: (set: SignerSet) => string = signersAddress): string | null {
+  try {
+    const got = derive({ keys: [...RESERVE_SELF_TEST.keys], threshold: RESERVE_SELF_TEST.threshold });
+    return got === RESERVE_SELF_TEST.address ? null : `the signer address derivation gave ${got} for sBTC's test key set, expected ${RESERVE_SELF_TEST.address}`;
+  } catch (e) {
+    return `the signer address derivation failed on sBTC's test key set (${e instanceof Error ? e.message : String(e)})`;
   }
-  if (bits > 0) result.push((acc << (toBits - bits)) & maxV);
-  return result;
 }
 
-/** BIP-341 tagged hash: SHA256(SHA256(tag) || SHA256(tag) || data) */
-function _tapTaggedHash(tag: string, data: Uint8Array): Buffer {
-  const tagHash = createHash("sha256").update(tag).digest();
-  return createHash("sha256").update(tagHash).update(tagHash).update(data).digest();
+/** An amount as people write it: thousands grouped, up to eight decimals. */
+export function reserveAmount(x: number): string {
+  return x.toLocaleString("en-US", { maximumFractionDigits: 8 });
 }
 
 /**
- * Derive the mainnet P2TR (bc1p...) address from a 32-byte x-only internal pubkey.
- * Applies BIP-341 key tweak: output_key = lift_x(internal_key) + H_tapTweak(internal_key)·G
+ * A balance and a supply that were both read, as a reading. Under RESERVE_ROTATION_FLOOR it is not verified. Under
+ * GREEN, `paid` (what the address paid elsewhere in the last RESERVE_SETTLING_BLOCKS blocks, in satoshis) counts as
+ * withdrawals still settling: it can soften a gap to YELLOW, never make GREEN, and only what it leaves is RED.
  */
-function xOnlyPubkeyToP2TR(xOnlyHex: string): string {
-  if (xOnlyHex.length !== 64) throw new Error(`Expected 32-byte x-only pubkey, got ${xOnlyHex.length / 2} bytes`);
-
-  const xOnlyBytes = Buffer.from(xOnlyHex, "hex");
-  const tweak      = _tapTaggedHash("TapTweak", xOnlyBytes);
-  const tweaked    = ecc.xOnlyPointAddTweak(xOnlyBytes, tweak);
-  if (!tweaked) throw new Error("Taproot key tweak failed: invalid internal pubkey");
-
-  const hrp      = "bc";
-  const data     = [1, ..._convertBits(tweaked.xOnlyPubkey, 8, 5)];
-  const expanded = _bech32mHrpExpand(hrp).concat(data).concat([0, 0, 0, 0, 0, 0]);
-  const poly     = _bech32mPolymod(expanded) ^ BECH32M_CONST;
-  const checksum = Array.from({ length: 6 }, (_, i) => (poly >> (5 * (5 - i))) & 31);
-  return hrp + "1" + [...data, ...checksum].map(d => BECH32M_CHARSET[d]).join("");
+export function reserveReading(address: string, sats: number, sbtc: number, paid: number): ReserveReading {
+  const btc = sats / 1e8;
+  const ratio = btc / sbtc;
+  const held = { btc_reserve: btc, sbtc_circulating: sbtc, signer_address: address };
+  if (!(ratio >= RESERVE_ROTATION_FLOOR)) {
+    return {
+      verified: false,
+      why: `the signers' address ${address} holds ${reserveAmount(btc)} BTC against ${reserveAmount(sbtc)} sBTC in circulation, under half. An address looks like that while the signers are still moving the reserve to it, so it is not read either way`,
+      btc_reserve: null, sbtc_circulating: sbtc, signer_address: address,
+    };
+  }
+  if (ratio >= RESERVE_GREEN) return { verified: true, signal: "GREEN", ratio, ...held, paid_out_btc: null, settling: false };
+  const covered = (sats + paid) / 1e8 / sbtc;
+  const signal = covered >= RESERVE_YELLOW ? "YELLOW" : "RED";
+  return { verified: true, signal, ratio, ...held, paid_out_btc: paid / 1e8, settling: covered >= RESERVE_GREEN };
 }
 
-// ── Helpers ─────────────────────────────────────────────────────────────────
-async function fetchJson(url: string, opts: RequestInit = {}): Promise<unknown> {
-  const res = await fetch(url, {
-    ...opts,
-    headers: { "User-Agent": "bff-skills/sbtc-proof-of-reserve", ...(opts.headers ?? {}) },
-  });
-  // Retry once on 429 with 1s backoff (CoinGecko rate limit in multi-agent scenarios)
-  if (res.status === 429) {
-    await new Promise(r => setTimeout(r, 1000));
-    const retry = await fetch(url, {
-      ...opts,
-      headers: { "User-Agent": "bff-skills/sbtc-proof-of-reserve", ...(opts.headers ?? {}) },
+/** "fully backed" only when the bitcoin held is at least the sBTC in circulation; just under it, how close. */
+export function reserveBacking(ratio: number): string {
+  return ratio >= 1 ? "fully backed" : "backed within 0.1%";
+}
+
+/**
+ * A verified reading under GREEN, said: the gap, and the payouts in the window. Payouts are not matched to withdrawal
+ * requests, so payouts that cover the gap are said as what they look like, never as their proven cause.
+ */
+export function reserveShortfall(reading: Extract<ReserveReading, { verified: true }>): string {
+  const held = `the signers' address ${reading.signer_address} holds ${reserveAmount(reading.btc_reserve)} BTC against ${reserveAmount(reading.sbtc_circulating)} sBTC in circulation`;
+  const pct = (x: number) => `${(x * 100).toFixed(2)}%`;
+  const paid = reading.paid_out_btc ?? 0;
+  const inWindow = `in the last ${RESERVE_SETTLING_BLOCKS} Bitcoin blocks`;
+  if (reading.settling) {
+    return `${held} (${pct(reading.ratio)}), and it paid out ${reserveAmount(paid)} BTC ${inWindow}, which is what a withdrawal still settling looks like. It cannot yet be told apart from a loss. Once those payouts are ${RESERVE_SETTLING_BLOCKS} blocks old they no longer count, and a gap still there is a shortfall, RED under 99.5%`;
+  }
+  const after = paid > 0
+    ? `; with the ${reserveAmount(paid)} BTC it paid out ${inWindow} added back, ${pct((reading.btc_reserve + paid) / reading.sbtc_circulating)}`
+    : `, with no payout ${inWindow} to explain it`;
+  return reading.signal === "RED"
+    ? `BTC reserve covers only ${pct(reading.ratio)} of circulating sBTC (${held})${after}`
+    : `${held} (${pct(reading.ratio)}), just under full backing${after}`;
+}
+
+/**
+ * The reserve now: the derivation checked first, then the registry's signer set and the token's supply, then the
+ * balance of the address the signer set gives. Any read that fails, or any answer that does not check, is a reason.
+ */
+export async function readReserve(io: ReserveIo): Promise<ReserveReading> {
+  const unverified = (why: string, sbtc: number | null = null, address: string | null = null): ReserveReading =>
+    ({ verified: false, why, btc_reserve: null, sbtc_circulating: sbtc, signer_address: address });
+  const broken = reserveSelfTest();
+  if (broken) return unverified(broken);
+  const [signers, supply] = await Promise.all([
+    reserveAsk(() => io.callRead(RESERVE_REGISTRY, "get-current-signer-data")),
+    reserveAsk(() => io.callRead(RESERVE_TOKEN, "get-total-supply")),
+  ]);
+  const set = parseSignerSet(signers);
+  const total = parseSupply(supply);
+  const sbtc = "sbtc" in total ? total.sbtc : null;
+  if ("why" in set) return unverified(set.why, sbtc);
+  if ("why" in total) return unverified(total.why);
+  let address: string;
+  try {
+    address = signersAddress(set);
+  } catch (e) {
+    return unverified(`the signers' address could not be derived (${e instanceof Error ? e.message : String(e)})`, sbtc);
+  }
+  const balance = parseAddressBalance(await reserveAsk(() => io.addressInfo(address)), address);
+  if ("why" in balance) return unverified(balance.why, sbtc, address);
+  // Only a balance under GREEN (and not under half) needs the payouts: they can explain a gap, never close one.
+  const ratio = balance.sats / 1e8 / total.sbtc;
+  if (ratio >= RESERVE_GREEN || !(ratio >= RESERVE_ROTATION_FLOOR)) return reserveReading(address, balance.sats, total.sbtc, 0);
+  const paid = await reservePayouts(io, address);
+  if ("why" in paid) return unverified(paid.why, sbtc, address);
+  return reserveReading(address, balance.sats, total.sbtc, paid.sats);
+}
+
+/** A read, its failure kept as an answer: a read that throws is a read that failed, never a crash. */
+function reserveAsk(read: () => Promise<ReserveAnswer>): Promise<ReserveAnswer> {
+  return Promise.resolve().then(read).catch((e: unknown): ReserveAnswer => ({ failed: e instanceof Error ? e.message : String(e) }));
+}
+
+/** What the address paid to anywhere else in confirmed transactions in the last RESERVE_SETTLING_BLOCKS blocks. */
+async function reservePayouts(io: ReserveIo, address: string): Promise<{ sats: number } | { why: string }> {
+  const tip = parseTipHeight(await reserveAsk(() => io.tipHeight()));
+  if ("why" in tip) return tip;
+  const from = tip.height - RESERVE_SETTLING_BLOCKS + 1;
+  let sats = 0;
+  let after: string | null = null;
+  let lowest = Infinity;
+  for (let page = 0; page < RESERVE_HISTORY_PAGES; page++) {
+    const read = parsePayoutPage(await reserveAsk(() => io.addressTxs(address, after)), address);
+    if ("why" in read) return read;
+    if (read.txs.length > 0 && read.txs[0].height > lowest) return { why: `mempool.space gave the history of the signers' address ${address} out of order` };
+    for (const tx of read.txs) if (tx.height >= from) sats += tx.paid;
+    const last = read.txs[read.txs.length - 1];
+    if (!last || last.height < from) return { sats };
+    lowest = last.height;
+    after = last.txid;
+  }
+  return { why: `the signers' address ${address} has more transactions in the last ${RESERVE_SETTLING_BLOCKS} Bitcoin blocks than ${RESERVE_HISTORY_PAGES} pages of its history hold` };
+}
+// End of the shared sBTC reserve block.
+
+
+// ── Reads ───────────────────────────────────────────────────────────────────
+
+/** One answer's JSON body, or why there is none. Never retried: a throttled answer is a failed read, said as one. */
+async function answerOf(url: string, init: RequestInit = {}): Promise<ReserveAnswer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: { Accept: "application/json", "User-Agent": USER_AGENT, ...(init.headers as Record<string, string> | undefined) },
     });
-    if (!retry.ok) throw new Error(`HTTP ${retry.status} from ${url} (after retry)`);
-    return retry.json();
+    if (res.status === 429) return { failed: "throttled, HTTP 429" };
+    if (!res.ok) return { failed: `HTTP ${res.status}` };
+    try {
+      return { body: await res.json() };
+    } catch {
+      return { failed: "the answer was not JSON" };
+    }
+  } catch (e) {
+    return { failed: e instanceof Error && e.name === "AbortError" ? "timed out" : "the request failed" };
+  } finally {
+    clearTimeout(timer);
   }
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
-  return res.json();
 }
 
-// ── Data fetch functions ─────────────────────────────────────────────────────
-async function fetchSbtcSupply(): Promise<number> {
-  const [addr, name] = SBTC_CONTRACT.split(".");
-  const body = { sender: addr, arguments: [] };
-  const res = await fetchJson(
-    `${HIRO_API}/v2/contracts/call-read/${addr}/${name}/get-total-supply`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-  ) as { okay?: boolean; result?: string };
-  if (res.okay && res.result) {
-    const hex = res.result.replace(/^0x/, "");
-    if (hex.startsWith("01")) {
-      return Number(BigInt("0x" + hex.slice(2))) / 10 ** SBTC_DECIMALS;
-    }
-  }
-  // Fallback: token metadata endpoint (BigInt intermediate for precision at scale)
-  const meta = await fetchJson(`${HIRO_API}/metadata/v1/ft/${SBTC_CONTRACT}`) as { total_supply?: string };
-  return Number(BigInt(meta?.total_supply ?? "0")) / 10 ** SBTC_DECIMALS;
-}
+/** The reserve's reads on mainnet: Hiro for the two contracts, mempool.space for the address and its history. */
+const liveReserveIo: ReserveIo = {
+  callRead: (contractId, fn) => {
+    const [addr, name] = contractId.split(".");
+    return answerOf(`${HIRO_API}/v2/contracts/call-read/${addr}/${name}/${fn}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: addr, arguments: [] }),
+    });
+  },
+  addressInfo: (address) => answerOf(`${MEMPOOL_API}/address/${address}`),
+  tipHeight: () => answerOf(`${MEMPOOL_API}/blocks/tip/height`),
+  addressTxs: (address, after) => answerOf(`${MEMPOOL_API}/address/${address}/txs/chain${after ? `/${after}` : ""}`),
+};
 
 /**
- * Derive the sBTC signer P2TR address from the sbtc-registry aggregate pubkey,
- * then query its confirmed BTC balance from mempool.space.
+ * The peg from the two price answers. The figure compares Bitflow's sBTC market price with CoinGecko's Bitcoin price,
+ * and exists only when the two pass the shared rule (under 3% apart, CoinGecko's figure live), so it can never show
+ * more than a 3% gap: past that there is no figure, and the reason is said.
  */
-async function fetchSignerReserve(): Promise<{ address: string; btc: number }> {
-  const body = { sender: SBTC_REGISTRY, arguments: [] };
-  const res = await fetchJson(
-    `${HIRO_API}/v2/contracts/call-read/${SBTC_REGISTRY}/${SBTC_REGISTRY_NAME}/get-current-aggregate-pubkey`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-  ) as { okay?: boolean; result?: string };
-  if (!res.okay || !res.result) throw new Error("sbtc-registry returned no aggregate pubkey");
-
-  // Clarity buffer: 0x + type byte "02" + 4-byte length "00000021" + 33-byte compressed pubkey
-  const hex = res.result.replace(/^0x/, "");
-  if (hex.length < 10 + 66) throw new Error(`Unexpected pubkey hex length: ${hex.length}`);
-  const compressedPubkey = hex.slice(10);
-  if (compressedPubkey.length !== 66) throw new Error(`Expected 33-byte pubkey, got ${compressedPubkey.length / 2} bytes`);
-
-  const xOnlyHex     = compressedPubkey.slice(2); // strip 02/03 prefix
-  const signerAddress = xOnlyPubkeyToP2TR(xOnlyHex);
-
-  const addrInfo = await fetchJson(`${MEMPOOL_API}/address/${signerAddress}`) as {
-    chain_stats?: { funded_txo_sum?: number; spent_txo_sum?: number };
-  };
-  const funded   = addrInfo?.chain_stats?.funded_txo_sum ?? 0;
-  const spent    = addrInfo?.chain_stats?.spent_txo_sum  ?? 0;
-  const btc      = (funded - spent) / 1e8;
-
-  return { address: signerAddress, btc };
-}
-
-async function fetchSbtcMarketData(btcPriceUsd: number): Promise<{
-  pegRatio:  number;
-  pegSource: string;
-  sbtcUsd:   number;
-}> {
-  interface TickerEntry {
-    pool_id?: string;
-    base_currency?: string;
-    target_currency?: string;
-    last_price?: string;
+export function pegReading(bitflow: PriceAnswer, coingecko: PriceAnswer, nowS: number): PegReading {
+  const checked = checkedPrices(bitflow, coingecko, nowS);
+  const btc = checked.usd.sbtc;
+  const sbtc = "body" in bitflow ? bitflowPrices(bitflow.body).get(PRICE_SOURCES.sbtc.bitflow) : undefined;
+  if (btc === null || sbtc === undefined) {
+    return { sbtc_usd: null, btc_usd: null, deviation_pct: null, why: checked.unread.sbtc ?? "no sBTC price was read" };
   }
-  const tickers = await fetchJson(BITFLOW_TICKER) as TickerEntry[];
+  return { sbtc_usd: sbtc, btc_usd: btc, deviation_pct: (sbtc - btc) / btc * 100, why: null };
+}
 
-  // Prefer sBTC/pBTC pool: direct peg ratio, no USD conversion needed
-  const pbtcPair = tickers.find(
-    (t) => t.pool_id?.toLowerCase().includes("sbtc-pbtc") && parseFloat(t.last_price ?? "0") > 0
-  );
-  if (pbtcPair) {
-    const ratio = parseFloat(pbtcPair.last_price ?? "0");
-    return { pegRatio: ratio, pegSource: "sbtc/pbtc-pool", sbtcUsd: ratio * btcPriceUsd };
+async function readPeg(): Promise<PegReading> {
+  const [bitflow, coingecko] = await Promise.all([
+    answerOf(BITFLOW_POOLS_URL),
+    answerOf(`${COINGECKO_PRICE_URL}?ids=${PRICE_SOURCES.sbtc.coingecko}&vs_currencies=usd&include_last_updated_at=true`),
+  ]);
+  return pegReading(bitflow, coingecko, Date.now() / 1000);
+}
+
+/** mempool.space's fastest fee, or null when it was not read as a number. Never a stand-in zero. */
+async function readFees(): Promise<Fees | null> {
+  const answer = await answerOf(`${MEMPOOL_API}/v1/fees/recommended`);
+  const fastest = "body" in answer && answer.body && typeof answer.body === "object" ? (answer.body as Record<string, unknown>).fastestFee : undefined;
+  if (typeof fastest !== "number" || !Number.isFinite(fastest) || fastest < 0) return null;
+  return { fastestFee: fastest, congestion: fastest <= 5 ? "low" : fastest <= 30 ? "medium" : "high" };
+}
+
+/** The chain tips Hiro reports, or null when either was not read as a block height. */
+async function readHeights(): Promise<Heights | null> {
+  const answer = await answerOf(`${HIRO_API}/v2/info`);
+  const info = "body" in answer && answer.body && typeof answer.body === "object" ? answer.body as Record<string, unknown> : {};
+  const { stacks_tip_height: stacks, burn_block_height: btc } = info;
+  if (!Number.isSafeInteger(stacks) || !Number.isSafeInteger(btc) || (stacks as number) <= 0 || (btc as number) <= 0) return null;
+  return { stacks: stacks as number, btc: btc as number };
+}
+
+// ── The audit ───────────────────────────────────────────────────────────────
+
+/**
+ * The audit from its readings. A reserve that could not be verified is status "error", signal DATA_UNAVAILABLE, no
+ * ratio and no score, and says so: it is never RED, never a percentage, never advice to exit. Only a verified
+ * reading below RESERVE_YELLOW is RED, and only RED is critical. The peg, fees and heights only move the score.
+ */
+export function auditFrom(
+  reading: ReserveReading, peg: PegReading, fees: Fees | null, heights: Heights | null, threshold = 80,
+): AuditResult {
+  if (!reading.verified) {
+    return {
+      status:         "error",
+      score:          null,
+      risk_level:     "unknown",
+      hodlmm_signal:  "DATA_UNAVAILABLE",
+      reserve_ratio:  null,
+      breakdown:      null,
+      recommendation: `Could not verify the sBTC reserve: ${reading.why}. This is not a finding that sBTC is unbacked, and nothing here says to exit. Do not add HODLMM liquidity on this reading; run the check again later.`,
+      alert:          true,
+      error:          reading.why,
+    };
   }
 
-  // Fallback: derive via sBTC/STX * STX/USD
-  const stxPair = tickers.find(
-    (t) =>
-      t.base_currency?.toLowerCase().includes("sbtc") &&
-      t.target_currency === "Stacks" &&
-      parseFloat(t.last_price ?? "0") > 0
-  );
-  if (!stxPair) return { pegRatio: 1, pegSource: "unavailable", sbtcUsd: btcPriceUsd };
-
-  const stxData = await fetchJson(`${COINGECKO_API}/simple/price?ids=blockstack&vs_currencies=usd`) as {
-    blockstack?: { usd?: number };
-  };
-  const stxUsd  = stxData?.blockstack?.usd ?? 0;
-  if (!stxUsd) return { pegRatio: 1, pegSource: "unavailable", sbtcUsd: btcPriceUsd };
-
-  const sbtcUsd = parseFloat(stxPair.last_price) * stxUsd;
-  const ratio   = btcPriceUsd > 0 ? sbtcUsd / btcPriceUsd : 1;
-  return { pegRatio: ratio, pegSource: "sbtc/stx-derived", sbtcUsd };
-}
-
-async function fetchBtcPrice(): Promise<number> {
-  const data = await fetchJson(`${COINGECKO_API}/simple/price?ids=bitcoin&vs_currencies=usd`) as {
-    bitcoin?: { usd?: number };
-  };
-  return data?.bitcoin?.usd ?? 0;
-}
-
-async function fetchMempoolFees(): Promise<{ fastestFee: number; congestion: string }> {
-  const fees    = await fetchJson(`${MEMPOOL_API}/v1/fees/recommended`) as { fastestFee?: number };
-  const fastest = fees?.fastestFee ?? 0;
-  return {
-    fastestFee:  fastest,
-    congestion: fastest <= 5 ? "low" : fastest <= 30 ? "medium" : "high",
-  };
-}
-
-async function fetchBlockHeights(): Promise<{ stacks: number; btc: number }> {
-  const info = await fetchJson(`${HIRO_API}/v2/info`) as { stacks_tip_height?: number; burn_block_height?: number };
-  return { stacks: info?.stacks_tip_height ?? 0, btc: info?.burn_block_height ?? 0 };
-}
-
-// ── HODLMM signal derivation ─────────────────────────────────────────────────
-function deriveHodlmmSignal(reserveRatio: number): HodlmmSignal {
-  if (reserveRatio >= THRESHOLD_GREEN)  return "GREEN";
-  if (reserveRatio >= THRESHOLD_YELLOW) return "YELLOW";
-  return "RED";
-}
-
-// ── Score computation ────────────────────────────────────────────────────────
-function computeScore(breakdown: ReserveBreakdown): {
-  score:          number;
-  status:         AuditResult["status"];
-  risk_level:     AuditResult["risk_level"];
-  recommendation: string;
-} {
+  const rr = reading.ratio;
+  const held = `${reserveAmount(reading.btc_reserve)} BTC at the signers' address ${reading.signer_address} against ${reserveAmount(reading.sbtc_circulating)} sBTC in circulation`;
   let score = 100;
   const issues: string[] = [];
 
-  // 1. Price deviation (max −50 pts)
-  const dev = Math.abs(breakdown.price_deviation_pct);
-  if (dev > 5) {
-    score -= 50;
-    issues.push(`severe peg deviation ${dev.toFixed(2)}% (>5%)`);
-  } else if (dev > 2) {
-    score -= 30;
-    issues.push(`notable peg deviation ${dev.toFixed(2)}% (>2%)`);
-  } else if (dev > 0.5) {
-    score -= 10;
-    issues.push(`minor peg deviation ${dev.toFixed(2)}%`);
+  // The peg (at most 30 points): it exists only within the 3% the price rule allows, so it can never be severe.
+  if (peg.why === null) {
+    const dev = Math.abs(peg.deviation_pct);
+    if (dev > 2) {
+      score -= 30;
+      issues.push(`notable peg deviation ${dev.toFixed(2)}% (>2%)`);
+    } else if (dev > 0.5) {
+      score -= 10;
+      issues.push(`minor peg deviation ${dev.toFixed(2)}%`);
+    }
   }
 
-  // 2. Reserve ratio (max −30 pts): reserve_ratio = btc_reserve / sbtc (≥ 1.0 = healthy)
-  const rr = breakdown.reserve_ratio;
-  if (rr < 1 / 1.05) {
+  // The reserve (at most 30 points), said by its signal, with what recent payouts do and do not explain.
+  if (reading.signal === "RED") {
     score -= 30;
-    issues.push(`BTC reserve covers only ${(rr * 100).toFixed(2)}% of circulating sBTC`);
-  } else if (rr < 1 / 1.002) {
+    issues.push(reserveShortfall(reading));
+  } else if (reading.signal === "YELLOW") {
     score -= 15;
-    issues.push(`reserve ratio ${rr.toFixed(4)}: near undercollateralization threshold`);
+    issues.push(reserveShortfall(reading));
   }
 
-  // 3. Mempool congestion (max −20 pts)
-  if (breakdown.mempool_congestion === "high") {
+  // Bitcoin fees (at most 20 points): a peg-out costs more when they are high.
+  if (fees?.congestion === "high") {
     score -= 20;
-    issues.push(`high mempool congestion (${breakdown.fee_sat_vb} sat/vB) raises peg-out cost`);
-  } else if (breakdown.mempool_congestion === "medium") {
+    issues.push(`high mempool congestion (${fees.fastestFee} sat/vB) raises peg-out cost`);
+  } else if (fees?.congestion === "medium") {
     score -= 5;
   }
 
   score = Math.max(0, score);
+  // The status never contradicts the signal, and only a verified RED is critical: the peg and fees can lower the
+  // score, never turn it into advice to exit.
+  if (reading.signal === "RED") score = 0;
+  else if (reading.signal === "YELLOW") score = Math.min(score, 50);
 
-  // Signal-floor clamp: status must never contradict hodlmm_signal.
-  // Without this, RED signal + score 85 → status "ok", misleading consuming agents.
-  const hodlmmSignal = deriveHodlmmSignal(breakdown.reserve_ratio);
-  if (hodlmmSignal === "RED") score = Math.min(score, 0);
-  else if (hodlmmSignal === "YELLOW") score = Math.min(score, 50);
+  const risk_level: AuditResult["risk_level"] = score >= 80 ? "low" : score >= 50 ? "medium" : "high";
+  const status: AuditResult["status"] = reading.signal === "RED" ? "critical" : score >= 80 ? "ok" : "warning";
+  const pegNote = peg.why === null ? "" : ` No peg figure this run: ${peg.why}.`;
+  const backing = reading.signal === "GREEN" ? `sBTC is ${reserveBacking(rr)}: ${held}.` : "";
+  const hold = reading.signal === "YELLOW" ? " Do not add HODLMM liquidity while it reads YELLOW." : "";
 
-  const risk_level: AuditResult["risk_level"] =
-    score >= 80 ? "low" : score >= 50 ? "medium" : "high";
-  const status: AuditResult["status"] =
-    score >= 80 ? "ok" : score >= 50 ? "warning" : "critical";
+  const recommendation = issues.length === 0
+    ? `${backing}${pegNote}${peg.why === null ? " Peg is healthy." : ""} HODLMM entry is safe.`
+    : status === "critical"
+      ? `Reserve health degraded: ${issues.join("; ")}.${pegNote} Exit HODLMM bins and pause operations.`
+      : `${backing ? `${backing} ` : ""}Watch: ${issues.join("; ")}.${pegNote}${hold} Monitor closely.`;
 
-  const recommendation =
-    issues.length === 0
-      ? "Peg is healthy. HODLMM entry is safe."
-      : `Reserve health degraded, ${issues.join("; ")}.` +
-        (status === "critical" ? " Exit HODLMM bins and pause operations." : " Monitor closely.");
-
-  return { score, status, risk_level, recommendation };
+  return {
+    status,
+    score,
+    risk_level,
+    hodlmm_signal:  reading.signal,
+    reserve_ratio:  rr,
+    breakdown: {
+      price_deviation_pct: peg.deviation_pct,
+      reserve_ratio:       rr,
+      mempool_congestion:  fees?.congestion ?? null,
+      fee_sat_vb:          fees?.fastestFee ?? null,
+      stacks_block_height: heights?.stacks ?? null,
+      btc_block_height:    heights?.btc ?? null,
+      sbtc_circulating:    reading.sbtc_circulating,
+      btc_reserve:         reading.btc_reserve,
+      signer_address:      reading.signer_address,
+      btc_price_usd:       peg.btc_usd,
+      sbtc_price_usd:      peg.sbtc_usd,
+      peg_source:          peg.why === null ? "Bitflow's sBTC price against CoinGecko's Bitcoin price, agreeing within 3%" : `none: ${peg.why}`,
+    },
+    recommendation: recommendation.trim(),
+    alert: score < threshold,
+  };
 }
 
-// ── Core audit logic (exported for use by other skills) ──────────────────────
+/** The reads `runAudit` makes, each passed in only by tests. */
+export interface AuditDeps {
+  reserveIo?: ReserveIo;
+  peg?: () => Promise<PegReading>;
+  fees?: () => Promise<Fees | null>;
+  heights?: () => Promise<Heights | null>;
+}
 
 /**
  * Run the sBTC Proof-of-Reserve audit.
@@ -352,70 +905,23 @@ function computeScore(breakdown: ReserveBreakdown): {
  * import { runAudit } from "../sbtc-proof-of-reserve/sbtc-proof-of-reserve.ts"
  *
  * const audit = await runAudit()
- * if (audit.hodlmm_signal !== "GREEN") {
- *   console.log("sBTC reserve unsafe: skipping HODLMM operation")
- *   process.exit(1)
- * }
+ * if (audit.hodlmm_signal === "RED") console.log("sBTC reserve verified below its backing")
+ * if (audit.hodlmm_signal === "DATA_UNAVAILABLE") console.log("could not verify: do not add liquidity, do not exit on this")
  */
-export async function runAudit(threshold = 80): Promise<AuditResult> {
+export async function runAudit(threshold = 80, deps: AuditDeps = {}): Promise<AuditResult> {
+  const unpegged = (e: unknown): PegReading =>
+    ({ sbtc_usd: null, btc_usd: null, deviation_pct: null, why: `the prices could not be read (${e instanceof Error ? e.message : String(e)})` });
   try {
-    // Fetch all independent data in parallel (btcPrice was sequential before)
-    const [btcPrice, sbtcSupply, reserve, mempoolData, heights] = await Promise.all([
-      fetchBtcPrice(),
-      fetchSbtcSupply(),
-      fetchSignerReserve(),
-      fetchMempoolFees(),
-      fetchBlockHeights(),
+    const [reading, peg, fees, heights] = await Promise.all([
+      readReserve(deps.reserveIo ?? liveReserveIo),
+      (deps.peg ?? readPeg)().catch(unpegged),
+      (deps.fees ?? readFees)().catch(() => null),
+      (deps.heights ?? readHeights)().catch(() => null),
     ]);
-    if (!btcPrice) throw new Error("BTC price unavailable: cannot compute peg deviation");
-    // Market data depends on btcPrice, so fetched after parallel batch
-    const marketData = await fetchSbtcMarketData(btcPrice);
-
-    // reserve_ratio: btc_reserve / sbtc_circulating  (≥ 1.0 = fully backed, < 1.0 = under-collateralised)
-    const reserveRatio   = sbtcSupply > 0 ? reserve.btc / sbtcSupply : 0;
-    const hodlmmSignal   = deriveHodlmmSignal(reserveRatio);
-
-    const priceDeviationPct = (marketData.pegRatio - 1) * 100;
-
-    const breakdown: ReserveBreakdown = {
-      price_deviation_pct: priceDeviationPct,
-      reserve_ratio:       parseFloat(reserveRatio.toFixed(6)),
-      mempool_congestion:  mempoolData.congestion,
-      fee_sat_vb:          mempoolData.fastestFee,
-      stacks_block_height: heights.stacks,
-      btc_block_height:    heights.btc,
-      sbtc_circulating:    sbtcSupply,
-      btc_reserve:         reserve.btc,
-      signer_address:      reserve.address,
-      btc_price_usd:       btcPrice,
-      sbtc_price_usd:      marketData.sbtcUsd,
-      peg_source:          marketData.pegSource,
-    };
-
-    const { score, status, risk_level, recommendation } = computeScore(breakdown);
-
-    return {
-      status,
-      score,
-      risk_level,
-      hodlmm_signal:  hodlmmSignal,
-      reserve_ratio:  parseFloat(reserveRatio.toFixed(6)),
-      breakdown,
-      recommendation,
-      alert: score < threshold,
-    };
-  } catch (err: unknown) {
-    return {
-      status:         "error",
-      score:          0,
-      risk_level:     "unknown",
-      hodlmm_signal:  "DATA_UNAVAILABLE",
-      reserve_ratio:  null,
-      breakdown:      null,
-      recommendation: "Oracle could not fetch reserve data. Treat as RED: do not proceed with HODLMM operations.",
-      alert:          true,
-      error:          err instanceof Error ? err.message : String(err),
-    };
+    return auditFrom(reading, peg, fees, heights, threshold);
+  } catch (e: unknown) {
+    const why = `the audit failed (${e instanceof Error ? e.message : String(e)})`;
+    return auditFrom({ verified: false, why, btc_reserve: null, sbtc_circulating: null, signer_address: null }, unpegged(e), null, null, threshold);
   }
 }
 
@@ -423,54 +929,36 @@ export async function runAudit(threshold = 80): Promise<AuditResult> {
 async function runDoctor(): Promise<void> {
   const checks: { name: string; ok: boolean; detail: string }[] = [];
 
-  try {
-    const info = await fetchJson(`${HIRO_API}/v2/info`) as { stacks_tip_height?: number };
-    checks.push({ name: "Hiro Stacks API", ok: true, detail: `block ${info.stacks_tip_height}` });
-  } catch (e: unknown) {
-    checks.push({ name: "Hiro Stacks API", ok: false, detail: e instanceof Error ? e.message : String(e) });
-  }
+  const selfTest = reserveSelfTest();
+  checks.push({
+    name:   "Signer address derivation (sBTC's test key set)",
+    ok:     selfTest === null,
+    detail: selfTest ?? `gives ${RESERVE_SELF_TEST.address}, as sBTC does`,
+  });
 
-  try {
-    const reserve = await fetchSignerReserve();
-    checks.push({
-      name:   "sBTC Signer Reserve (Golden Chain)",
-      ok:     reserve.btc > 0,
-      detail: `${reserve.btc.toFixed(4)} BTC at ${reserve.address}`,
-    });
-  } catch (e: unknown) {
-    checks.push({ name: "sBTC Signer Reserve (Golden Chain)", ok: false, detail: e instanceof Error ? e.message : String(e) });
-  }
-
-  try {
-    const tickers = await fetchJson(BITFLOW_TICKER) as unknown[];
-    checks.push({ name: "Bitflow Ticker API", ok: Array.isArray(tickers), detail: `${tickers.length} pairs` });
-  } catch (e: unknown) {
-    checks.push({ name: "Bitflow Ticker API", ok: false, detail: e instanceof Error ? e.message : String(e) });
-  }
-
-  try {
-    const fees = await fetchJson(`${MEMPOOL_API}/v1/fees/recommended`) as { fastestFee?: number };
-    checks.push({ name: "mempool.space", ok: !!fees.fastestFee, detail: `${fees.fastestFee} sat/vB` });
-  } catch (e: unknown) {
-    checks.push({ name: "mempool.space", ok: false, detail: e instanceof Error ? e.message : String(e) });
-  }
-
-  try {
-    const btc = await fetchJson(`${COINGECKO_API}/simple/price?ids=bitcoin&vs_currencies=usd`) as {
-      bitcoin?: { usd?: number };
-    };
-    checks.push({ name: "CoinGecko BTC Price", ok: !!btc.bitcoin?.usd, detail: `BTC $${btc.bitcoin?.usd}` });
-  } catch (e: unknown) {
-    checks.push({ name: "CoinGecko BTC Price", ok: false, detail: e instanceof Error ? e.message : String(e) });
-  }
+  const [reading, peg, fees, heights] = await Promise.all([readReserve(liveReserveIo), readPeg(), readFees(), readHeights()]);
+  checks.push({
+    name:   "sBTC reserve (registry signer set, signers' address, token supply)",
+    ok:     reading.verified,
+    detail: reading.verified
+      ? `${reading.signal}: ${reserveAmount(reading.btc_reserve)} BTC at ${reading.signer_address} against ${reserveAmount(reading.sbtc_circulating)} sBTC`
+      : `could not verify: ${reading.why}`,
+  });
+  checks.push({
+    name:   "sBTC and Bitcoin prices (Bitflow and CoinGecko agree)",
+    ok:     peg.why === null,
+    detail: peg.why === null ? `sBTC $${peg.sbtc_usd} on Bitflow, Bitcoin $${peg.btc_usd} on CoinGecko` : peg.why,
+  });
+  checks.push({ name: "mempool.space fees", ok: fees !== null, detail: fees ? `${fees.fastestFee} sat/vB` : "not read" });
+  checks.push({ name: "Hiro Stacks API", ok: heights !== null, detail: heights ? `Stacks block ${heights.stacks}, Bitcoin block ${heights.btc}` : "not read" });
 
   const allOk = checks.every((c) => c.ok);
   console.log(JSON.stringify({
     status:  allOk ? "ok" : "degraded",
     checks,
     message: allOk
-      ? "All data sources reachable. Golden Chain verified. Ready to run."
-      : "One or more data sources unavailable, oracle output may be incomplete.",
+      ? "Every source answered and the signers' address derivation checks. Ready to run."
+      : "One or more checks did not pass, so a run may say it could not verify the reserve.",
   }, null, 2));
 }
 
@@ -484,7 +972,7 @@ program
 
 program
   .command("doctor")
-  .description("Verify all data sources and Golden Chain derivation")
+  .description("Check the signers' address derivation and every data source")
   .action(runDoctor);
 
 program

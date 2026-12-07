@@ -16,9 +16,9 @@ description: "Autonomous yield executor that scans 9 tokens across 4 Stacks DeFi
 3. If user requests a write operation (deploy, withdraw, rebalance, migrate):
    a. Run Scout: read current state across all protocols
    b. Run Reserve (PoR): verify sBTC backing
-   c. If PoR RED or DATA_UNAVAILABLE -> refuse write, suggest `emergency`
-   d. If PoR YELLOW -> refuse write, explain reserve below threshold
-   e. If PoR GREEN -> proceed to Guardian
+   c. If PoR RED -> refuse a write that adds sBTC exposure, suggest `emergency`. If PoR DATA_UNAVAILABLE -> refuse it, say the reserve could not be verified and why, suggest nothing
+   d. If PoR YELLOW -> refuse it, explain the reserve is just under full backing, or below it and covered by recent payouts
+   e. If PoR GREEN, or the write is `withdraw` or `repay` (they only take exposure away) -> proceed to Guardian
    f. Run Guardian: check all 5 gates
    g. If any gate fails -> refuse with specific reason(s)
    h. If all pass -> output transaction instructions for execution
@@ -33,7 +33,7 @@ description: "Autonomous yield executor that scans 9 tokens across 4 Stacks DeFi
 - **Volume floor:** Refuse HODLMM operations if 24h pool volume < $10,000
 
 ### Refusal Conditions (hard gates)
-- PoR signal is RED, YELLOW, or DATA_UNAVAILABLE -> refuse all writes
+- PoR signal is RED, YELLOW, or DATA_UNAVAILABLE -> refuse every write except `withdraw` and `repay`, which only take sBTC exposure away
 - Prices are reported, never a refusal on their own: a price is used only when Bitflow's pool list and CoinGecko agree within 3%, and without one the dollar figures that need it are null and named. A deposit that must swap first sets the swap's minimum received from each coin's checked price; a dollar coin with none (USDCx, USDh, aeUSDC) is taken at $1 and the swap says so in its description. Today's only swap first routes are USDCx to USDh and USDCx to aeUSDC, so none is refused for a missing price; the refusal for a coin with no checked price that is not a dollar coin applies to no route today. A withdrawal is never refused because a price feed did not answer. Bitflow being unavailable makes the two POOL gates unknown and blocking, but only for an operation that touches a pool: a Zest deploy proceeds with Bitflow down.
 - Cooldown not elapsed (4 hours) -> refuse EVERY write, not only `rebalance`. One timestamp for the whole engine, not one per pool, so rebalancing dlmm_1 also blocks a withdraw from dlmm_4 for four hours. `emergency` is the exception and still runs.
 - Target protocol APY is 0% -> refuse deploy (unless --force)
@@ -45,7 +45,8 @@ description: "Autonomous yield executor that scans 9 tokens across 4 Stacks DeFi
 - Insufficient wallet balance for requested token/amount -> refuse deploy. STX locked in stacking is never counted: the check reads only what can move, runs before any network gate, and the refusal says how much is locked.
 - Wallet balances could not be read -> refuse every write except `emergency`. An unread balance is null in the scan, never 0, and no option is sized from it.
 - Invalid wallet address -> refuse all operations
-- Crypto self-tests (bech32m vectors, P2TR derivation) run in `doctor` ONLY. They are not a gate on `scan` or on any write. `checkReserve` derives a P2TR address on every run, so a self-test failure that THROWS surfaces as `DATA_UNAVAILABLE` and refuses writes; an encoder that is wrong without throwing is not caught. Run `doctor` before trusting a reserve figure.
+- Every reserve check first derives the signers' address for sBTC's own test key set and compares it with sBTC's published address. A mismatch is `DATA_UNAVAILABLE` and refuses writes, so a wrong derivation never reads another address's balance. `doctor` runs the same test first.
+- `DATA_UNAVAILABLE` is "could not verify", never "unbacked": never present it as a reason to withdraw.
 - Wrong token for protocol (e.g., sBTC to Granite) -> refuse with correct token info
 
 ### Cooldown

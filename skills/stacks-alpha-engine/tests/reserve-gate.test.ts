@@ -1,0 +1,237 @@
+/**
+ * A deposit is never refused because the reserve check read the wrong address, and a reserve that could not be
+ * verified is never told to a person as a reason to exit.
+ *
+ * Run: bun test skills/stacks-alpha-engine/tests/reserve-gate.test.ts
+ *
+ * Plain version: on 7 December 2026 every deposit was refused with "PoR signal: DATA_UNAVAILABLE ... writes are
+ * refused" and "Run 'emergency' to withdraw all positions". The engine read the bitcoin at the address the sBTC
+ * registry's aggregate key implies, which the signers emptied on 20 October when they moved the reserve to a
+ * script-path address built from the registry's signer set. sBTC was fully backed (1,131.94 BTC for 1,131.94 sBTC).
+ * Now the engine reads the signers' current address, a verified healthy reserve lets a write through to the next
+ * gate, and a reserve that could not be verified holds writes back without telling anyone to withdraw.
+ *
+ * The answers are the ones read live on 7 December 2026 (the reserve check's fixture).
+ */
+import { describe, expect, test } from "bun:test";
+import * as engineModule from "../stacks-alpha-engine.ts";
+
+const engine = engineModule as unknown as Record<string, Function> & Record<string, unknown>;
+const REC = await Bun.file(new URL("../../sbtc-proof-of-reserve/tests/fixtures/reserve-2026-12-07.json", import.meta.url).pathname).json();
+const SRC = await Bun.file(new URL("../stacks-alpha-engine.ts", import.meta.url).pathname).text();
+const LIVE = "bc1psptt20t7g8u0sz629k4y27c8lqd3kh6zqds4937s2hxecl7d7afsrhteyx";
+
+type Answer = { body: unknown } | { failed: string };
+
+function io(
+  address: (a: string) => Answer = (a) => (a === LIVE ? { body: REC.signers_address } : { failed: "HTTP 400" }),
+  over: { signers?: Answer; supply?: Answer; tip?: Answer; txs?: (a: string, after: string | null) => Answer } = {},
+) {
+  const asked: string[] = [];
+  return {
+    asked,
+    io: {
+      callRead: async (contract: string, fn: string): Promise<Answer> => {
+        asked.push(`${contract}::${fn}`);
+        return fn === "get-current-signer-data" ? over.signers ?? { body: REC.signer_data } : over.supply ?? { body: REC.supply };
+      },
+      addressInfo: async (a: string) => { asked.push(`address ${a}`); return address(a); },
+      tipHeight: async (): Promise<Answer> => { asked.push("tip"); return over.tip ?? { body: 979170 }; },
+      // No payout in the window unless a test gives one.
+      addressTxs: async (a: string, after: string | null): Promise<Answer> => { asked.push(`history ${a}`); return over.txs ? over.txs(a, after) : { body: [] }; },
+    },
+  };
+}
+const holding = (ratio: number) => (a: string): Answer => ({ body: { address: a, chain_stats: { funded_txo_sum: Math.round(113193859713 * ratio), spent_txo_sum: 0 } } });
+
+/**
+ * 4 December 2026: two 51 BTC withdrawals paid out from the signers' address in Bitcoin block 978,794 against about
+ * 2,480 sBTC, read at 978,796 before the burn. The recipient is a stand-in.
+ */
+const settling = () => io((a) => ({ body: { address: a, chain_stats: { funded_txo_sum: 237_800_000_000, spent_txo_sum: 0 } } }), {
+  supply: { body: { okay: true, result: "0x0701" + (248_000_000_000).toString(16).padStart(32, "0") } },
+  tip: { body: 978_796 },
+  txs: (_a, after) => ({
+    body: after !== null ? [] : [{
+      txid: "ab".repeat(32), status: { confirmed: true, block_height: 978_794 },
+      vin: [{ prevout: { scriptpubkey_address: LIVE, value: 247_000_000_000 } }],
+      vout: [{ scriptpubkey_address: LIVE, value: 236_800_000_000 }, { scriptpubkey_address: "bc1q-a-withdrawal-recipient", value: 10_200_000_000 }],
+    }],
+  }),
+});
+/** Writes that add sBTC exposure, and the two that only take it away. */
+const ADDS = ["deploy", "migrate", "rebalance", "borrow"];
+const TAKES_AWAY = ["withdraw", "repay"];
+
+describe("the engine's reserve check on the answers read on 7 December", () => {
+  test("it reads the signers' current address and finds sBTC fully backed", async () => {
+    const { asked, io: reads } = io();
+    const r = await engine.checkReserve(reads);
+    expect(r.signal).toBe("GREEN");
+    expect(r.signer_address).toBe(LIVE);
+    expect(r.btc_reserve).toBe(1131.9390533);
+    expect(r.sbtc_circulating).toBe(1131.93859713);
+    expect(typeof r.score).toBe("number");
+    expect(asked.some((a) => a.includes("aggregate-pubkey"))).toBe(false);
+  });
+
+  test("its own reads ask the registry's signer set, the token's supply and the derived address, never the aggregate key", async () => {
+    const urls: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.endsWith("/sbtc-registry/get-current-signer-data")) return Response.json(REC.signer_data);
+      if (url.endsWith("/sbtc-token/get-total-supply")) return Response.json(REC.supply);
+      if (url.endsWith(`/address/${LIVE}`)) return Response.json(REC.signers_address);
+      return new Response("not here", { status: 404 });
+    }) as typeof fetch;
+    let r: Record<string, unknown>;
+    try {
+      r = await engine.checkReserve();
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(r.signal).toBe("GREEN");
+    expect(r.signer_address).toBe(LIVE);
+    expect(urls.map((u) => u.replace(/^https?:\/\/[^/]+/, "")).sort()).toEqual([
+      `/api/address/${LIVE}`,
+      "/v2/contracts/call-read/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4/sbtc-registry/get-current-signer-data",
+      "/v2/contracts/call-read/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4/sbtc-token/get-total-supply",
+    ]);
+  });
+
+  test("below full backing its own reads also ask the chain tip and the signers' recent history, and the 4 December payout reads as settling", async () => {
+    const urls: string[] = [];
+    const original = globalThis.fetch;
+    const page = [{
+      txid: "ab".repeat(32), status: { confirmed: true, block_height: 978_794 },
+      vin: [{ prevout: { scriptpubkey_address: LIVE, value: 247_000_000_000 } }],
+      vout: [{ scriptpubkey_address: LIVE, value: 236_800_000_000 }, { scriptpubkey_address: "bc1q-a-withdrawal-recipient", value: 10_200_000_000 }],
+    }];
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.endsWith("/sbtc-registry/get-current-signer-data")) return Response.json(REC.signer_data);
+      if (url.endsWith("/sbtc-token/get-total-supply")) return Response.json({ okay: true, result: "0x0701" + (248_000_000_000).toString(16).padStart(32, "0") });
+      if (url.endsWith(`/address/${LIVE}`)) return Response.json({ address: LIVE, chain_stats: { funded_txo_sum: 237_800_000_000, spent_txo_sum: 0 } });
+      if (url.endsWith("/blocks/tip/height")) return Response.json(978_796);
+      if (url.endsWith(`/address/${LIVE}/txs/chain`)) return Response.json(page);
+      if (url.endsWith(`/address/${LIVE}/txs/chain/${page[0].txid}`)) return Response.json([]);
+      return new Response("not here", { status: 404 });
+    }) as typeof fetch;
+    let r: Record<string, unknown>;
+    try {
+      r = await engine.checkReserve();
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(r.signal).toBe("YELLOW");
+    expect(String(r.recommendation)).toMatch(/^sBTC reserve below full backing, covered by recent payouts: /);
+    expect(urls.map((u) => u.replace(/^https?:\/\/[^/]+/, "")).filter((u) => u.startsWith("/api/")).sort()).toEqual([
+      `/api/address/${LIVE}`,
+      `/api/address/${LIVE}/txs/chain`,
+      `/api/address/${LIVE}/txs/chain/${page[0].txid}`,
+      "/api/blocks/tip/height",
+    ]);
+  });
+
+  test("'fully backed' only at 100% or more; between 99.9% and 100% it says 'backed within 0.1%' and still refuses nothing", async () => {
+    const just = await engine.checkReserve(io(holding(0.9995)).io);
+    expect(just.signal).toBe("GREEN");
+    expect(String(just.recommendation)).toMatch(/^sBTC backed within 0\.1%: /);
+    expect(String(just.recommendation)).not.toMatch(/fully backed/);
+    for (const command of [...ADDS, ...TAKES_AWAY]) expect(engine.reserveRefusal(just, command)).toBeNull();
+    expect(String((await engine.checkReserve(io(holding(1)).io)).recommendation)).toMatch(/^sBTC fully backed: /);
+  });
+
+  test("a verified healthy reserve refuses nothing: the write goes on to the next gate", async () => {
+    const r = await engine.checkReserve(io().io);
+    for (const command of [...ADDS, ...TAKES_AWAY]) expect(engine.reserveRefusal(r, command)).toBeNull();
+  });
+});
+
+describe("the class: what each reserve reading does to each write", () => {
+  const readings: [string, ReturnType<typeof io>["io"], "GREEN" | "YELLOW" | "RED" | "DATA_UNAVAILABLE"][] = [
+    ["fully backed", io().io, "GREEN"],
+    ["backed 99.7%", io(holding(0.997)).io, "YELLOW"],
+    ["two 51 BTC withdrawals settling, as on 4 December", settling().io, "YELLOW"],
+    ["backed 90%", io(holding(0.9)).io, "RED"],
+    ["the signers' address empty", io(holding(0)).io, "DATA_UNAVAILABLE"],
+    ["the signers' address holding 30%, as while a sweep is on its way", io(holding(0.3)).io, "DATA_UNAVAILABLE"],
+    ["mempool.space down", io(() => ({ failed: "HTTP 503" })).io, "DATA_UNAVAILABLE"],
+    ["mempool.space throttled", io(() => ({ failed: "throttled, HTTP 429" })).io, "DATA_UNAVAILABLE"],
+    ["the address's history not read, with the balance short", io(holding(0.997), { txs: () => ({ failed: "HTTP 503" }) }).io, "DATA_UNAVAILABLE"],
+    ["the registry throttled", io(undefined, { signers: { failed: "throttled, HTTP 429" } }).io, "DATA_UNAVAILABLE"],
+    ["the supply an err", io(undefined, { supply: { body: { okay: true, result: "0x0801" + "0".repeat(32) } } }).io, "DATA_UNAVAILABLE"],
+    ["the read throwing", {
+      callRead: async () => { throw new Error("socket hang up"); }, addressInfo: async () => ({ failed: "x" }),
+      tipHeight: async () => ({ failed: "x" }), addressTxs: async () => ({ failed: "x" }),
+    }, "DATA_UNAVAILABLE"],
+  ];
+
+  test("only GREEN lets a write that adds sBTC exposure through; withdraw and repay always go through; only RED points at an emergency withdrawal", async () => {
+    const wrong: string[] = [];
+    for (const [name, reads, want] of readings) {
+      const r = await engine.checkReserve(reads);
+      if (r.signal !== want) wrong.push(`${name}: ${r.signal}, want ${want}`);
+      if (/treat as red/i.test(r.recommendation)) wrong.push(`${name}: "${r.recommendation}"`);
+      if (want === "DATA_UNAVAILABLE") {
+        if (r.reserve_ratio !== null || r.score !== null || r.btc_reserve !== null) wrong.push(`${name}: ratio ${r.reserve_ratio}, score ${r.score}, BTC ${r.btc_reserve}`);
+        if (!/could not verify/i.test(r.recommendation) || !/not a finding that sBTC is unbacked/i.test(r.recommendation)) wrong.push(`${name}: "${r.recommendation}"`);
+      }
+      for (const command of [...ADDS, ...TAKES_AWAY]) {
+        const refusal = engine.reserveRefusal(r, command) as { refusal_reasons: string[]; action?: { description: string } } | null;
+        const said = refusal ? `${refusal.refusal_reasons.join(" ")} ${refusal.action?.description ?? ""}` : "";
+        const refuse = want !== "GREEN" && ADDS.includes(command);
+        if ((refusal !== null) !== refuse) wrong.push(`${name}, ${command}: refused ${refusal !== null} on ${r.signal}`);
+        if (refusal && /emergency/i.test(said) !== (want === "RED")) wrong.push(`${name}, ${command}: "${said}"`);
+        if (refusal && /treat as red/i.test(said)) wrong.push(`${name}, ${command}: "${said}"`);
+        if (refusal && want === "DATA_UNAVAILABLE" && !/could not be verified/i.test(said)) wrong.push(`${name}, ${command}: the refusal does not say why: "${said}"`);
+        if (refusal && !/withdraw and repay/i.test(said)) wrong.push(`${name}, ${command}: does not say what still goes through: "${said}"`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("the 4 December case: a deposit waits while the withdrawal settles, said as settling, never as a shortfall or an emergency", async () => {
+    const r = await engine.checkReserve(settling().io);
+    expect(r.signal).toBe("YELLOW");
+    const said = JSON.stringify(engine.reserveRefusal(r, "deploy"));
+    expect(String(r.recommendation)).toMatch(/^sBTC reserve below full backing, covered by recent payouts: /);
+    expect(said).toContain("which is what a withdrawal still settling looks like");
+    expect(said).toContain("It cannot yet be told apart from a loss.");
+    expect(said).not.toMatch(/not a finding that sBTC is short|explains? the gap|A withdrawal is settling/);
+    expect(said).not.toMatch(/emergency|verified below|covers only/i);
+    expect(engine.reserveRefusal(r, "withdraw")).toBeNull();
+    expect(engine.reserveRefusal(r, "repay")).toBeNull();
+  });
+
+  test("RED refuses a write that adds exposure in exactly these words, points at 'emergency', and scores 0", async () => {
+    const r = await engine.checkReserve(io(holding(0.9)).io);
+    expect(engine.reserveRefusal(r, "deploy")).toEqual({
+      refusal_reasons: [`PoR signal: RED, ${r.recommendation}`],
+      action: { description: "Write refused. Run 'emergency' to withdraw all positions; withdraw and repay also go through." },
+    });
+    expect(r.recommendation).toMatch(/^sBTC reserve verified below its backing: BTC reserve covers only 90\.00% of circulating sBTC \(/);
+    expect(r.recommendation).toMatch(/Emergency withdrawal recommended\.$/);
+    expect(r.score).toBe(0);
+  });
+});
+
+describe("the write path and the report use that rule", () => {
+  test("every write passes the reserve through the one refusal rule, after 'emergency' has returned", () => {
+    expect(SRC).toMatch(/const reserve = await checkReserve\(\);[\s\S]*if \(command === "emergency"\) \{[\s\S]*?\n  \}\n\n  \/\/ The reserve gate[^\n]*\n(?:  \/\/[^\n]*\n)*  const reserveRefused = reserveRefusal\(reserve, command\);\n  if \(reserveRefused\) return \{ status: "refused", command, scout, reserve, \.\.\.reserveRefused \};\n\n  \/\/ Step 3: Guardian check/);
+    expect(SRC).not.toMatch(/reserve\.signal === "RED" \|\| reserve\.signal === "DATA_UNAVAILABLE"/);
+  });
+
+  test("the report never shows an unverified reserve as a figure, and names the address it read", async () => {
+    const r = await engine.checkReserve(io(() => ({ failed: "HTTP 503" })).io);
+    const lines = (engine.reserveReportRows(r) as string[]).join("\n");
+    expect(lines).toContain("| BTC at the signers' address | not verified |");
+    expect(lines).toContain("| Signers' address | ");
+    const green = (engine.reserveReportRows(await engine.checkReserve(io().io)) as string[]).join("\n");
+    expect(green).toContain(`| Signers' address | ${LIVE} |`);
+    expect(green).toContain("| BTC at the signers' address | 1,131.9390533 BTC |");
+  });
+});

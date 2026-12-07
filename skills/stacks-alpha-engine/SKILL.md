@@ -15,7 +15,7 @@ metadata:
 
 ## What it does
 
-Cross-protocol yield executor covering **all 4 major Stacks DeFi protocols**: Zest v2, Hermetica, Granite, and HODLMM (Bitflow DLMM). Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO; each valued only at a price two live sources agree on, never pegged) across the wallet, reads positions and live yields from all 4 protocols, maps yield opportunities into 3 tiers (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios**, verifies sBTC reserve integrity via BIP-341 P2TR derivation, checks 5 market safety gates and reports Yield-to-Gas economics without blocking on them, then executes deploy/withdraw/rebalance/migrate/emergency operations. Every write runs a mandatory safety pipeline: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
+Cross-protocol yield executor covering **all 4 major Stacks DeFi protocols**: Zest v2, Hermetica, Granite, and HODLMM (Bitflow DLMM). Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO; each valued only at a price two live sources agree on, never pegged) across the wallet, reads positions and live yields from all 4 protocols, maps yield opportunities into 3 tiers (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios**, verifies sBTC reserve integrity at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates and reports Yield-to-Gas economics without blocking on them, then executes deploy/withdraw/rebalance/migrate/emergency operations. Every write runs a mandatory safety pipeline: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
 
 **Protocol coverage:**
 
@@ -95,9 +95,9 @@ layer enforce the same safety invariants.
 
 1. **`--confirm` dry-run gate**: every write command returns a preview without `--confirm`. No transaction is emitted until the agent explicitly opts in.
 2. **Guardian (5 gates)**: pool-vs-market divergence <=0.5%, 24h volume >=$10K, gas <=50 STX, a 4h cooldown after any rebalance that blocks every write and not only rebalancing, and a fifth row reporting whether prices were checked. Relay health is checked at the MCP runtime layer. A failure of any of the first four blocks the write; the prices row reads PASS or NOTE and never refuses on its own.
-3. **PoR (Proof of Reserve)**: sBTC reserve ratio check. YELLOW (99.5-99.9%) blocks all writes. RED (<99.5%) triggers emergency withdrawal recommendation.
+3. **PoR (Proof of Reserve)**: sBTC reserve ratio check. GREEN lets a write on to the guardian, and `withdraw` and `repay` go on to it whatever the reserve reads, since they only take sBTC exposure away. Every other write is refused on YELLOW (99.5-99.9%), on RED (<99.5%, verified), which recommends an emergency withdrawal, and on a reserve that could not be verified (DATA_UNAVAILABLE), which says why and recommends nothing: it is not a finding that sBTC is unbacked. sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks as withdrawals still settling: payouts that cover the whole gap read YELLOW, said as recent payouts that look like a withdrawal settling but cannot yet be told apart from a loss, and only what they leave under 99.5% is RED. A drain is itself a payout: it can read YELLOW while it is under 24 blocks old, never GREEN; once it is older it counts in full, so a drain that leaves the address under 99.5% reads RED unless other payouts still inside the window cover it.
 4. **YTG economics**: reports 7-day projected yield against the gas estimate on every deploy. Informs, never blocks: whether a small return is worth a fee is the holder's judgement.
-5. **Crypto self-test**: bech32m vectors + P2TR derivation, run by the `doctor` command. They are NOT a precondition of `scan` or of any write. The reserve check derives a P2TR address on every run, so a failure that throws blocks writes through `DATA_UNAVAILABLE`; a silently wrong encoder is not caught. Run `doctor` first.
+5. **Crypto self-test**: every reserve check first derives the signers' address for sBTC's own 2-of-3 test key set and compares it with the address sBTC publishes for it. A mismatch or a throw is `DATA_UNAVAILABLE`, so a broken derivation can never read some other address's balance. `doctor` runs the same test as its first check.
 
 ### Additional safety notes
 
@@ -105,7 +105,7 @@ layer enforce the same safety invariants.
 - The minimum received takes each coin at its checked price, so 1,000 USDCx into USDh checked at $0.9866 must bring at least about 1,008.5 USDh at 0.5%, not 995. A dollar coin with no checked price (USDCx, USDh, aeUSDC; aeUSDC never has one) is taken at $1, and the swap's own description says so. The minimum is never above what the prices used imply less the slippage. The only swap first routes today are USDCx to USDh (Hermetica) and USDCx to aeUSDC (Granite), all dollar coins, so no swap first deposit is refused for a missing price; the refusal for a coin with no checked price that is not a dollar coin applies to no route today. An amount too small to set a minimum at all is refused as too small.
 - Hermetica unstake waits a cooldown Hermetica sets per address, up to 30 days: the engine reads it for the wallet on every scan, states it, and provides claim instructions.
 - Granite LP accepts **aeUSDC only** (not sBTC). Engine correctly routes aeUSDC to Granite.
-- Signer rotation guard: reserve ratio below 50% is flagged DATA_UNAVAILABLE, not false RED.
+- Signer rotation guard: the signers' address holding under 50% of the supply is DATA_UNAVAILABLE, not a false RED: that is how an address looks while the signers move the reserve to it, and anyone can send dust to an address. The cost: a real loss of more than half would read the same way, which still refuses every write that adds sBTC exposure.
 - Engine outputs transaction instructions: does not hold keys or sign directly.
 
 ## Output contract
@@ -236,7 +236,7 @@ Rules a consumer can rely on:
 | Module | Role |
 |--------|------|
 | **Scout** | Wallet scan (9 tokens), positions (4 protocols), 3-tier yield options, break prices |
-| **Reserve** | P2TR derivation, BTC balance, GREEN/YELLOW/RED signal |
+| **Reserve** | Signers' address from the registry's signer set, BTC balance, GREEN/YELLOW/RED signal, or DATA_UNAVAILABLE with the reason |
 | **Guardian** | Slippage, volume, gas and cooldown gates; prices reported, never a refusal on their own |
 | **Executor** | deploy, withdraw, rebalance, migrate, emergency |
 
@@ -306,19 +306,19 @@ All 4 protocols have **zero trait_reference** requirements in their write paths.
 | Reserve Ratio | Signal | Engine Action |
 |---------------|--------|---------------|
 | >= 99.9% | GREEN | Execute writes normally |
-| 99.5-99.9% | YELLOW | Read-only, refuse all writes |
-| < 99.5% | RED | Emergency withdrawal recommended |
-| < 50% | DATA_UNAVAILABLE | Likely signer key rotation |
+| 99.5-99.9%, counting payouts of the last 24 Bitcoin blocks | YELLOW | Refuse writes that add sBTC exposure; withdraw and repay go through |
+| < 99.5% after that count | RED | Refuse writes that add sBTC exposure, emergency withdrawal recommended; withdraw and repay go through |
+| < 50%, or not verified | DATA_UNAVAILABLE | Refuse writes that add sBTC exposure, say why; no withdrawal advice; withdraw and repay go through |
 
 ## Emergency Exit Coverage
 
 | Risk | Detection | Exit Path |
 |------|-----------|-----------|
 | HODLMM out of range | Guardian: active bin vs user bins | `withdraw-liquidity-simple` |
-| sBTC peg break | PoR: reserve ratio < 99.5% | Withdraw all 4 protocols |
+| sBTC peg break | PoR: reserve ratio < 99.5% after payouts still settling | Withdraw all 4 protocols |
 | Hermetica unstake | Manual | `staking-v1-1.unstake` + claim after the wallet's cooldown |
 | Zest rate drops | Scout: live utilization read | `zest_withdraw` + redeploy |
-| Signer key rotation | PoR: ratio < 50% | DATA_UNAVAILABLE flag |
+| Signer key rotation | PoR: the signers' address holds < 50% | DATA_UNAVAILABLE flag |
 
 ## Known constraints
 
@@ -344,29 +344,29 @@ Unstaking sUSDh creates a claim. USDh is available after this wallet's cooldown 
 | Hiro Stacks API | STX + 5 FT balances, contract reads |
 | Bitflow App API and CoinGecko | Dollar prices, used only when the two agree within 3% |
 | Bitflow HODLMM API | Pool APR, TVL, volume, token prices |
-| mempool.space | BTC balance at signer P2TR address |
+| mempool.space | BTC balance at the signers' address |
 | Zest v2 Vault | Supply position, utilization, interest rate |
 | Hermetica staking-v1-1 | Exchange rate (USDh/sUSDh), staking status |
 | Granite state-v1 | LP params, IR params, user position, utilization |
 | HODLMM Pool Contracts | User bins, balances, active bin (16 pools) |
-| sbtc-registry | Signer aggregate pubkey |
+| sbtc-registry | The current signer set and threshold (`get-current-signer-data`) |
 | sbtc-token | Total sBTC supply |
 | DLMM Core | Bin price calculations |
 
 ## Dependencies
 
 - `commander` (CLI parsing, registry convention)
-- `tiny-secp256k1` (BIP-341 elliptic curve point addition for PoR)
-- Node.js built-ins: `crypto` (SHA-256), `os`/`path`/`fs` (cooldown state)
+- `tiny-secp256k1` (elliptic curve point addition for PoR)
+- Node.js built-ins: `crypto` (SHA-256, HMAC-SHA512), `os`/`path`/`fs` (cooldown state)
 
 ### Why `tiny-secp256k1`?
 
-The sBTC Proof-of-Reserve module derives the signer's Bitcoin P2TR address from the aggregate pubkey registered on Stacks. This requires a BIP-341 Taproot key tweak: `output_key = internal_key + H_TapTweak(internal_key) * G`. Node.js `crypto` does not expose raw EC point addition. `tiny-secp256k1` provides exactly one function we need: `xOnlyPointAddTweak()`.
+The sBTC Proof-of-Reserve module derives the address that holds sBTC's bitcoin from the signer set registered on Stacks, as sBTC itself does since signer release 1.4.0: each signer key moved along the public derivation m/0/0, an m-of-n script over the results, and one script leaf under a fixed internal key nobody can sign for. That needs elliptic curve point addition, which Node.js `crypto` does not expose: `tiny-secp256k1` gives `pointAddScalar()`, `xOnlyPointAddTweak()` and `isPoint()`. The registry's aggregate key is not used: it names an older address the signers emptied on 20 October 2026.
 
 ## Doctor Self-Tests (11 checks)
 
-1. BIP-350 bech32m test vectors
-2. P2TR derivation from known G point
+1. Signer address derivation on sBTC's own test key set (a failure here is critical)
+2. sBTC registry signer set
 3. Hiro Stacks API
 4. Checked prices (Bitflow and CoinGecko agree)
 5. Bitflow HODLMM API

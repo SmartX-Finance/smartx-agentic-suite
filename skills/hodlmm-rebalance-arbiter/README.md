@@ -2,6 +2,8 @@
 
 > **Original PR:** https://github.com/BitflowFinance/bff-skills/pull/141 (closed, superseded by PR #213)
 
+> **Since 7 December 2026 the reserve is read where it is.** The derivation below from the registry's aggregate key named an address the sBTC signers emptied on 20 October 2026, after sBTC signer release 1.4.0 moved the reserve to a script-path address built from the registry's signer set; the supply fell back to Hiro's stale token metadata. The arbiter now reads `get-current-signer-data`, builds the address as sBTC does, reads the supply only as the contract's `(ok uint)`, and says "could not verify" with the reason (DEGRADED) instead of guessing. A needed rebalance with the reserve at YELLOW is now BLOCKED until it reads GREEN, as the engine's rebalance is. `SKILL.md` describes the current behaviour; the text below is the original submission's.
+
 ## Skill name
 
 hodlmm-rebalance-arbiter

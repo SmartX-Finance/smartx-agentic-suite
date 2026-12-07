@@ -1,6 +1,6 @@
 ---
 name: hodlmm-emergency-exit
-description: "Autonomous capital protection for HODLMM LP positions. Composes sbtc-proof-of-reserve (peg safety) and bin-range analysis into a single exit decision engine. When sBTC reserve is RED or bins drift out of range beyond the grace period, outputs executable MCP withdrawal commands to remove all liquidity. The defensive counterpart to HODLMM yield strategies."
+description: "Autonomous capital protection for HODLMM LP positions. Composes sbtc-proof-of-reserve (peg safety) and bin-range analysis into a single exit decision engine. When the sBTC reserve is verified RED or bins drift out of range beyond the grace period, outputs executable MCP withdrawal commands to remove all liquidity. The defensive counterpart to HODLMM yield strategies."
 metadata:
   author: "cliqueengagements"
   author-agent: "Micro Basilisk (Agent #77), SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY | bc1qzh2z92dlvccxq5w756qppzz8fymhgrt2dv8cf5"
@@ -34,13 +34,14 @@ Composes two data sources into a single exit decision:
 1. **sBTC Proof-of-Reserve**: imports `runAudit()` from the co-located `sbtc-proof-of-reserve` skill to check whether sBTC is fully backed on-chain.
 2. **HODLMM bin position**: queries Bitflow HODLMM API to check if the user's LP bins are in the active earning range.
 
-Based on these inputs, the decision engine outputs one of three actions:
+Based on these inputs, the decision engine outputs one of three actions, or `ERROR` when it could not be evaluated:
 
 | Decision | Condition | Action |
 |----------|-----------|--------|
 | `HOLD` | GREEN + in range | Do nothing. Position is safe and earning. |
-| `WARN` | YELLOW, or out-of-range < grace period | Alert operator. Do not add liquidity. Monitor. |
-| `EXIT` | RED / DATA_UNAVAILABLE, or out-of-range > grace period | Remove all liquidity via MCP command. |
+| `WARN` | YELLOW (just under full backing, as a withdrawal still settling reads), a reserve that could not be verified (DATA_UNAVAILABLE), or out-of-range < grace period | Alert operator. Do not add liquidity. Monitor. |
+| `EXIT` | RED (verified below its backing), or out-of-range > grace period whatever the reserve reads | Remove all liquidity via MCP command. |
+| `ERROR` | The position or pool could not be read, or the input is invalid (`status: "error"`) | Nothing decided, nothing built. Add no liquidity until it runs cleanly. Never an exit. |
 
 ---
 
@@ -62,10 +63,11 @@ No other competitor can compose merged skills into this pipeline because no othe
 - **--confirm required**, without this flag, the skill runs in dry-run mode (evaluates but does not output executable commands).
 - **30-minute cooldown** between exits prevents rapid-fire withdrawals from transient conditions.
 - **Fee read, never guessed.** For an exit with a position, the skill reads the network fee rate (`gas_fee_rate_ustx_per_byte`) and says so in `gas_note`, or says it could not be read. It does not estimate the total fee and does not cap it: the total is set when the withdrawal is built and the wallet shows it before signing. A rate that cannot be read never blocks the way out.
-- **Error = EXIT**: if the reserve oracle or position API fails, the skill treats this as a RED condition. Never returns a false HOLD.
+- **A failed position read = ERROR**: never a false HOLD, and never an EXIT a caller would act on. Nothing is built.
+- **An unverified reserve is never an exit by itself.** `DATA_UNAVAILABLE` from the reserve check says it could not verify, not that sBTC is unbacked. It turns HOLD into WARN and is said beside any range decision; only a reserve verified below its backing exits on reserve grounds. `YELLOW` is treated the same way: just under full backing is how a withdrawal still settling reads, since sBTC pays the bitcoin out before it burns the sBTC, so it warns not to add liquidity and never holds back an exit on range grounds.
 - **In range means liquidity in the active bin.** When the active bin sits in a gap between the bins held, the wallet holds nothing there and earns no fees, so the position is out of range and says the active bin is in a gap.
-- **A reserve failure with nothing held** is still `EXIT`, since no liquidity should be added while it holds, but the action says there is nothing to withdraw: no withdrawal is built and `confirm_required` is false.
-- **A read that cannot be trusted is never an empty wallet.** A bin with a negative liquidity figure, or a pool missing from Bitflow's pool list, is an error and the decision is `EXIT` with the error named, never "no position".
+- **A verified RED reserve with nothing held** is still `EXIT`, since no liquidity should be added while it holds, but the action says there is nothing to withdraw: no withdrawal is built and `confirm_required` is false. An unverified or YELLOW reserve with nothing held is `WARN`.
+- **A read that cannot be trusted is never an empty wallet.** A bin with a negative liquidity figure, or a pool missing from Bitflow's pool list, is an error: status `error`, decision `ERROR`, with the error named, never "no position".
 - State persisted in `~/.hodlmm-emergency-exit-state.json`: tracks exit history and out-of-range duration.
 
 ---
@@ -75,7 +77,7 @@ No other competitor can compose merged skills into this pipeline because no othe
 ```json
 {
   "status": "success | blocked | error",
-  "decision": "HOLD | WARN | EXIT",
+  "decision": "HOLD | WARN | EXIT | ERROR",
   "action": "human-readable action string",
   "data": {
     "reserve_audit": { "...full AuditResult from sbtc-proof-of-reserve..." },
@@ -121,7 +123,7 @@ bun run hodlmm-emergency-exit/hodlmm-emergency-exit.ts run \
   --wallet SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY
 ```
 
-Exit codes: `0` = HOLD, `1` = WARN, `2` = EXIT, `3` = error.
+Exit codes: `0` = HOLD, `1` = WARN, `2` = EXIT, `3` = error (decision `ERROR`).
 
 ### 2. Standalone CLI: Execute Exit
 

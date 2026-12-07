@@ -19,7 +19,7 @@ stacks-alpha-engine
 
 ## What it does
 
-Cross-protocol yield executor covering all 4 major Stacks DeFi protocols: Zest v2, Hermetica, Granite, and HODLMM. Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO), maps yield opportunities into 3 tiers with YTG (Yield-to-Gas) profitability ratios, verifies sBTC reserve via BIP-341 P2TR derivation, checks 5 market safety gates plus the sBTC reserve, then executes deploy/withdraw/rebalance/migrate/emergency operations.
+Cross-protocol yield executor covering all 4 major Stacks DeFi protocols: Zest v2, Hermetica, Granite, and HODLMM. Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO), maps yield opportunities into 3 tiers with YTG (Yield-to-Gas) profitability ratios, verifies the sBTC reserve at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates plus the sBTC reserve, then executes deploy/withdraw/rebalance/migrate/emergency operations.
 
 Every write runs: **Scout -> Reserve -> Guardian -> Executor**. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
 
@@ -89,15 +89,17 @@ withdraw zest                        # recover sBTC
 ## Safety notes
 
 - **Safety pipeline enforced on every write**: Scout -> PoR -> Guardian -> Executor
-- **PoR RED/DATA_UNAVAILABLE blocks ALL writes**: suggests emergency withdrawal
-- **PoR YELLOW blocks ALL writes**: read-only until reserve recovers
+- **PoR RED blocks every write that adds sBTC exposure**: suggests emergency withdrawal
+- **PoR DATA_UNAVAILABLE blocks every write that adds sBTC exposure**: says the reserve could not be verified and why, and suggests nothing; it is not a finding that sBTC is unbacked
+- **PoR YELLOW blocks every write that adds sBTC exposure** until the reserve recovers. A withdrawal still settling reads YELLOW, never RED: sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks as withdrawals still settling
+- **`withdraw` and `repay` go through on any PoR signal**: they only take sBTC exposure away
 - **Emergency bypasses BOTH the Guardian and PoR**, deliberately: it returns before either is reached, because a reserve failure is exactly when somebody needs to get out
 - **Post-conditions on all call_contract writes**: prevents unexpected token transfers
 - **All write commands require `--confirm`**: dry-run preview without it
 - **YTG economics**: reports 7d yield against gas cost on every deploy. Informs, never blocks.
 - **Granite routes aeUSDC**: the bug that killed PR #196 is fixed
 - **Hermetica correct functions**: `unstake` + `silo.withdraw` (not wrong `initiate-unstake` from PR #56)
-- **BIP-350 + P2TR self-tests**: run by `doctor` only. They do NOT gate `scan` or any write. The reserve check derives a P2TR address every run, so a failure that throws blocks writes through `DATA_UNAVAILABLE`; a silently wrong encoder is not caught
+- **Signer address self-test**: every reserve check first derives the address for sBTC's own test key set and compares it with sBTC's published one; a mismatch is `DATA_UNAVAILABLE`, so a wrong derivation never reads another address's balance
 - **4h rebalance cooldown**, slippage cap 0.5%, volume floor $10K, gas cap 50 STX
 - **No private keys**: outputs instructions, MCP runtime executes
 
@@ -115,7 +117,7 @@ withdraw zest                        # recover sBTC
 | `rebalance` | write | Re-center HODLMM bins on active bin |
 | `migrate` | write | Cross-protocol capital movement |
 | `emergency` | write | Withdraw ALL positions across all 4 protocols |
-| `install-packs` | setup | Install tiny-secp256k1 for BIP-341 PoR |
+| `install-packs` | setup | Install tiny-secp256k1 for the PoR address derivation |
 
 ## HODLMM integration
 
@@ -135,7 +137,7 @@ bin held 12,732.136661 STX and 245.048228 USDCx, so a fee free pair was 51.95767
 | Hiro Stacks API | STX + 5 FT balances, contract reads |
 | Bitflow App API and CoinGecko | Dollar prices, used only when the two agree within 3% |
 | Bitflow HODLMM API | Pool APR, TVL, volume |
-| mempool.space | BTC balance at signer P2TR address |
+| mempool.space | BTC balance at the signers' address |
 | Zest v2 Vault | Supply position, utilization |
 | Hermetica staking-v1 | Exchange rate, staking status |
 | Granite state-v1 | LP params, user position |
@@ -149,7 +151,7 @@ bin held 12,732.136661 STX and 245.048228 USDCx, so a fee free pair was 51.95767
 2. **Hermetica minting blocked**: `request-mint` needs 4x `trait_reference`. Workaround: Bitflow swap USDCx -> USDh, then stake (the engine has no swap first route from sBTC).
 3. **Hermetica cooldown**: unstaking creates a claim in staking-silo-v1-1, collectable after this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address).
 4. **Non-atomic multi-step**: swap-then-deploy = 2 txs. Capital safe in wallet if tx 2 fails.
-5. **Signer rotation**: ratio < 50% flagged DATA_UNAVAILABLE (not false RED).
+5. **Signer rotation**: the signers' address holding < 50% of the supply is DATA_UNAVAILABLE (not false RED).
 6. **YTG never blocks**: it reports the ratio and the deploy proceeds. It used to refuse below 3x, which was a wealth test wearing a safety label, and it was removed.
 
 ## PR Description
@@ -173,7 +175,7 @@ stacks-alpha-engine
 
 **One question:** "I hold sBTC, STX, USDCx, USDh, or aeUSDC, where should each be earning yield, is the move worth the gas, is the peg safe, and can you move it there?"
 
-No other skill answers all four across all 4 protocols. Stacks Alpha Engine scans **6 tokens** across **4 protocols** (Zest v2, Hermetica, Granite, HODLMM), maps yield opportunities into **3 tiers** (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios** on every option, verifies sBTC reserve via BIP-341 P2TR derivation, checks 5 market safety gates plus the sBTC reserve, and reports Yield-to-Gas economics without blocking on them, then outputs executable transaction instructions. Every write runs: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
+No other skill answers all four across all 4 protocols. Stacks Alpha Engine scans **6 tokens** across **4 protocols** (Zest v2, Hermetica, Granite, HODLMM), maps yield opportunities into **3 tiers** (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios** on every option, verifies the sBTC reserve at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates plus the sBTC reserve, and reports Yield-to-Gas economics without blocking on them, then outputs executable transaction instructions. Every write runs: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
 
 **YTG (Yield-to-Gas): the profit gate:**
 
@@ -452,13 +454,13 @@ Specialized agents providing services to other agents, with micropayments settli
 
 - **Safety pipeline: Scout -> Reserve -> Guardian -> Executor**, enforced in code on every write
 - **YTG (Yield-to-Gas) economics**: 7d yield against gas cost on every deploy, reported so the holder can weigh it.
-- **PoR RED/DATA_UNAVAILABLE blocks ALL writes**: suggests `emergency` instead
-- **PoR YELLOW blocks ALL writes**: read-only until reserve recovers
+- **PoR RED blocks every write that adds sBTC exposure**: suggests `emergency` instead. **PoR DATA_UNAVAILABLE blocks the same writes** and says why, suggesting nothing
+- **PoR YELLOW blocks the same writes** until the reserve recovers. `withdraw` and `repay` go through on any PoR signal
 - **Emergency bypasses BOTH the Guardian and PoR**, deliberately, for the reason above. Every other command is gated by both
 - **`postConditionMode` per operation, not one policy.** Granite `deposit` and Hermetica `stake` use **deny**: a mint is not a transfer, so it needs no allowance, measured across 37 recent mainnet stakes that all used deny. Granite `redeem` uses **deny** with four post-conditions. The DLMM swap uses **allow** with a dual pin, deliberately, because protocol fees accrue without emitting transfer events and the pool-side `willSendGte` IS the receive-side protection. Hermetica `unstake` is still **allow** and that is a known defect, not a design: a burn IS attributed to a sender, so deny is achievable, and SmartX refuses the allow instruction today. See the table in SKILL.md for each rationale.
 - **Correct token routing**: Granite gets aeUSDC (not sBTC, the bug that killed PR #196)
 - **Hermetica correct contract + function**: `staking-v1-1.stake/unstake` (not deactivated `staking-v1`, not wrong `initiate-unstake` from PR #56)
-- **BIP-350 + P2TR self-tests**: `doctor` only, and not a gate on any other command. See the note above
+- **Signer address self-test**: run before every reserve check, and first in `doctor`. See the note above
 - **4h rebalance cooldown**: prevents gas-burning churn
 - **Guardian divergence cap 0.5%** (HODLMM pool-vs-market price), **volume floor $10K, gas cap 50 STX**
 - **Swap slippage budget**: 0.5% for stable→stable pairs (USDCx↔aeUSDC, USDCx↔USDh), 3% for volatile pairs (sBTC↔USDCx). Independent of guardian divergence gate (different pools).
@@ -471,7 +473,7 @@ Specialized agents providing services to other agents, with micropayments settli
 2. **Hermetica minting blocked**: `request-mint` needs 4x `trait_reference`. Workaround: Bitflow swap USDCx -> USDh, then stake (the engine has no swap first route from sBTC).
 3. **Hermetica cooldown**: unstaking creates a claim. USDh available after this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address) via `silo-v1-1.withdraw(claim-id)`.
 4. **Non-atomic multi-step**: swap-then-deploy = 2 txs. Capital safe in wallet if tx 2 fails.
-5. **Signer rotation**: ratio < 50% flagged DATA_UNAVAILABLE (not false RED).
+5. **Signer rotation**: the signers' address holding < 50% of the supply is DATA_UNAVAILABLE (not false RED).
 6. **Wallet with no DeFi tokens**: shows "acquire to unlock" tier with instructions for each token.
 7. **YTG never blocks**: low-capital wallets see most options flagged as poor value and may still deploy them. `--force` overrides the 0% APY refusal only, and is not needed for a low ratio.
 8. **Zest 0% APY**: correct: ~0 borrowed against ~650 BTC supplied. Live read, not hardcoded.

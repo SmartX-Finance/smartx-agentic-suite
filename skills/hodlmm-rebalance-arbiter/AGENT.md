@@ -18,7 +18,7 @@ It consumes 2 signals: bin drift and sBTC peg health, and applies a priority mat
 2. **Check if rebalance is needed**: if bins are in range, output IN_RANGE regardless of other signals. Only a position whose bins hold the active bin is called in range.
 3. **Out of range, a pool gate fails**: if TVL or 24h volume is under $10,000, or slippage is over 0.5%, output BLOCKED, saying the position is out of range, earns no fees, and which gate advises against rebalancing.
 4. **Check for RED signals**: if sBTC reserve is RED, output BLOCKED with specific reason and retry_after timestamp.
-5. **Reserve YELLOW**: acceptable risk. Output REBALANCE with a note.
+5. **Reserve YELLOW**: output BLOCKED. A rebalance waits until the reserve reads GREEN, as the engine's rebalance does.
 6. **All clear**: if no blockers remain, output REBALANCE.
 
 ## Guardrails
@@ -46,7 +46,7 @@ It consumes 2 signals: bin drift and sBTC peg health, and applies a priority mat
 | IN_RANGE | any | **IN_RANGE** |
 | out of range, a pool gate fails | any | **BLOCKED** (out of range, rebalance not advised, with the gate) |
 | REBALANCE | GREEN | **REBALANCE** |
-| REBALANCE | YELLOW | **REBALANCE** (with note) |
+| REBALANCE | YELLOW | **BLOCKED** (waits for GREEN) |
 | REBALANCE | RED | **BLOCKED** |
 | any ERROR | any | **DEGRADED** |
 

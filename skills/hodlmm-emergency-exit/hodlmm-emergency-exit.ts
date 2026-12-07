@@ -67,7 +67,8 @@ function writeState(state: ExitState): void {
 }
 
 // ── Types ───────────────────────────────────────────────────────────────────
-type ExitDecision = "HOLD" | "WARN" | "EXIT";
+/** ERROR: nothing could be evaluated, so nothing is decided and nothing is built. */
+type ExitDecision = "HOLD" | "WARN" | "EXIT" | "ERROR";
 
 interface McpCommand {
   step:        number;
@@ -337,28 +338,31 @@ function makeDecision(
 ): { decision: ExitDecision; reason: string } {
   const signal = audit.hodlmm_signal;
 
-  // RED or DATA_UNAVAILABLE → immediate EXIT
-  if (signal === "RED" || signal === "DATA_UNAVAILABLE") {
+  // Only a reserve verified below its backing is a reason to exit by itself.
+  if (signal === "RED") {
     return {
       decision: "EXIT",
-      reason: `Reserve signal ${signal}, sBTC peg unsafe (reserve_ratio: ${audit.reserve_ratio ?? "null"}, score: ${audit.score})`,
+      reason: `Reserve signal RED: the sBTC reserve was verified below its backing (reserve_ratio: ${audit.reserve_ratio ?? "null"}, score: ${audit.score ?? "null"})`,
     };
   }
 
-  // No position → nothing to exit
+  // A reserve that could not be verified, or one just under full backing (a withdrawal still settling reads so), is no
+  // reason to exit. It is said beside whatever the position decides and turns a calm HOLD into a warning not to add
+  // liquidity; it never turns anything into an exit, and never holds back an exit the position calls for.
+  const caution = signal === "DATA_UNAVAILABLE"
+    ? `The sBTC reserve could not be verified (${audit.error ?? audit.recommendation}). This is not a finding that sBTC is unbacked, and not a reason to exit. Do not add liquidity until it reads.`
+    : signal === "YELLOW"
+    ? `Reserve signal YELLOW (reserve_ratio: ${audit.reserve_ratio}, score: ${audit.score}): ${audit.recommendation} YELLOW alone is not an exit. Do not add liquidity while it reads YELLOW.`
+    : null;
+
+  // No position: nothing to exit
   if (!position.has_position) {
-    return { decision: "HOLD", reason: "No HODLMM position found." };
+    return caution
+      ? { decision: "WARN", reason: `No HODLMM position found. ${caution}` }
+      : { decision: "HOLD", reason: "No HODLMM position found." };
   }
 
-  // YELLOW → WARN (don't exit yet, but alert)
-  if (signal === "YELLOW") {
-    return {
-      decision: "WARN",
-      reason: `Reserve signal YELLOW, peg degraded (reserve_ratio: ${audit.reserve_ratio}, score: ${audit.score}). Hold position, do not add liquidity.`,
-    };
-  }
-
-  // GREEN but out of range for too long → EXIT
+  // Out of range for too long → EXIT, on range grounds alone
   if (position.in_range === false) {
     const held = position.user_bins;
     const inGap = held.length > 0 && position.active_bin > Math.min(...held) && position.active_bin < Math.max(...held);
@@ -367,19 +371,23 @@ function makeDecision(
       ? new Date(state.out_of_range_since).getTime()
       : Date.now();
     const oorHours = (Date.now() - oorSince) / 3_600_000;
+    const also = caution ? ` ${caution}` : "";
 
     if (oorHours >= OUT_OF_RANGE_GRACE_H) {
       return {
         decision: "EXIT",
-        reason: `${where} for ${oorHours.toFixed(1)}h (>${OUT_OF_RANGE_GRACE_H}h grace). Active bin: ${position.active_bin}, your bins: [${position.user_bins.join(", ")}].`,
+        reason: `${where} for ${oorHours.toFixed(1)}h (>${OUT_OF_RANGE_GRACE_H}h grace). Active bin: ${position.active_bin}, your bins: [${position.user_bins.join(", ")}].${also}`,
       };
     }
 
     return {
       decision: "WARN",
-      reason: `${where} for ${oorHours.toFixed(1)}h (grace: ${OUT_OF_RANGE_GRACE_H}h). Monitoring.`,
+      reason: `${where} for ${oorHours.toFixed(1)}h (grace: ${OUT_OF_RANGE_GRACE_H}h). Monitoring.${also}`,
     };
   }
+
+  // In range, the reserve not verified or YELLOW → WARN
+  if (caution) return { decision: "WARN", reason: `Bins in range. ${caution}` };
 
   // GREEN + in range → HOLD
   return { decision: "HOLD", reason: "Reserve GREEN, bins in range. Position safe." };
@@ -542,9 +550,9 @@ export async function evaluateExit(opts: {
 function errorResult(code: string, message: string, poolId: string, wallet: string): ExitResult {
   return {
     status:   "error",
-    decision: "EXIT",
-    // The manual's wording. "Exit Triggered" was false here: nothing was measured, so nothing triggered.
-    action:   `ERROR, ${code}: ${message}. Treat as EXIT: do not proceed with HODLMM operations.`,
+    // Nothing was measured, so nothing is decided: never EXIT, which a caller acting on the decision would follow.
+    decision: "ERROR",
+    action:   `ERROR, ${code}: ${message}. Nothing was decided and nothing was built. Do not add HODLMM liquidity until this runs cleanly.`,
     data: {
       reserve_audit: null, position_check: null,
       exit_reason: `${code}: ${message}`,

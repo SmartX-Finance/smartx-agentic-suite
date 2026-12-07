@@ -1,7 +1,7 @@
 ---
 name: sbtc-proof-of-reserve
 skill: sbtc-proof-of-reserve
-description: "Autonomous sBTC Proof-of-Reserve auditor. Derives the signer P2TR wallet from the Stacks registry, verifies BTC backing vs. circulating supply, and outputs a GREEN/YELLOW/RED HODLMM safety signal. Read-only: halts operations when peg is under-collateralized."
+description: "Autonomous sBTC Proof-of-Reserve auditor. Derives the signers' Bitcoin address from the Stacks registry's current signer set, verifies BTC backing vs. circulating supply, and outputs a GREEN/YELLOW/RED HODLMM safety signal, or says it could not verify. Read-only: halts operations when the reserve is verified short."
 ---
 
 # sBTC Proof of Reserve: Agent Safety Rules
@@ -13,19 +13,20 @@ description: "Autonomous sBTC Proof-of-Reserve auditor. Derives the signer P2TR 
 
 ## Guardrails
 - **No spending.** This skill is fully read-only. It submits no transactions.
-- Maximum network calls per run: 9 (7 typical)
+- Network calls per run: 7, each made once, and 2 to 5 more when the balance alone is under 0.999. A throttled answer (HTTP 429) is a failed read, said as one, never retried.
 - Rate limit awareness: respects CoinGecko free tier (10-30 req/min)
 
 **Call breakdown per `run`:**
-1. CoinGecko: BTC/USD price (always)
-2. Hiro: sBTC total supply read-only call (always)
-3. Hiro: sbtc-registry aggregate pubkey read-only call (always)
-4. mempool.space: signer P2TR wallet balance (always)
-5. Bitflow ticker: sBTC market price (always)
-6. Hiro: mempool fees (always)
-7. Hiro: block heights (always)
-8. CoinGecko: STX/USD price (only if sBTC/pBTC pool unavailable)
-9. Hiro: sBTC metadata fallback (only if supply read-only call fails)
+1. Hiro: sbtc-registry `get-current-signer-data` (the current signer set and threshold)
+2. Hiro: sbtc-token `get-total-supply`
+3. mempool.space: the balance of the signers' address derived from 1
+4. Bitflow app pool list: sBTC's market price
+5. CoinGecko: Bitcoin's price, with its publish time
+6. mempool.space: recommended fees
+7. Hiro: block heights
+8. Only when the balance alone is under 0.999: mempool.space's chain tip, then the signers' address's confirmed history, newest first, 25 transactions a page, until it is older than 24 blocks (at most 4 pages)
+
+There is no fallback for the supply: Hiro's token metadata was 2,481.83 sBTC on 7 December 2026 against 1,131.94 on chain, so a supply that cannot be read is "could not verify".
 
 ---
 
@@ -36,9 +37,13 @@ The `hodlmm_signal` is derived from `reserve_ratio = btc_reserve / sbtc_circulat
 | Signal | Condition | Agent Behaviour |
 |--------|-----------|-----------------|
 | `GREEN` | reserve_ratio ≥ 0.999 | Safe to enter or maintain HODLMM bins |
-| `YELLOW` | reserve_ratio ≥ 0.995 and < 0.999 | Hold existing positions: do not add new liquidity |
-| `RED` | reserve_ratio < 0.995 | CRITICAL: halt all HODLMM operations, exit bins |
-| `DATA_UNAVAILABLE` | Reserve data fetch failed | Treat as RED: do not proceed |
+| `YELLOW` | reserve_ratio < 0.999, and ≥ 0.995 once payouts of the last 24 Bitcoin blocks are counted | Hold existing positions: do not add new liquidity. Not a reason to exit |
+| `RED` | verified reserve_ratio < 0.995 even with those payouts counted | CRITICAL: halt all HODLMM operations, exit bins |
+| `DATA_UNAVAILABLE` | The reserve could not be verified | Do not add liquidity; run again later. Never a reason to exit by itself, never reported as RED or as a percentage |
+
+The signers' address holding under half the supply is `DATA_UNAVAILABLE`, not `RED`: that is what an address looks like while the signers move the reserve to a new one, and anyone can send dust to an address. The cost: a real loss of more than half the reserve would also read as "could not verify", which still holds back new liquidity.
+
+**A withdrawal still settling is not read as a shortfall.** sBTC pays a withdrawal's bitcoin out of the signers' address first and burns the withdrawn sBTC later (the supply counts it as locked until then), so for a few blocks the address holds less than the supply. When the balance alone is under 0.999, the check also reads the address's confirmed history for the last 24 Bitcoin blocks and counts what it paid to anywhere else as withdrawals still settling. Those payouts can bring a reading up to `YELLOW`, never to `GREEN`; when they cover the whole gap the reading says the address paid that much out recently, which is what a withdrawal still settling looks like, and that it cannot yet be told apart from a loss: payouts are not matched to withdrawal requests. Only what they leave under 0.995 is `RED`. Across 5,740 accepted withdrawals from March 2025 to December 2026 the burn came within 11 blocks of the payout for 99.9% of them and within 19 for every one but a single withdrawal of 0.000143 BTC, which took 243, so 24 blocks covers every withdrawal of any size seen. A drain is itself a payout: it can read `YELLOW` while it is under 24 blocks old, never `GREEN`; once it is older it counts in full, so a drain that leaves the address under 0.995 reads `RED` unless other payouts still inside the window cover it. A history that cannot be read or does not check, or more history in the window than 4 pages hold, is `DATA_UNAVAILABLE`.
 
 ---
 
@@ -60,24 +65,26 @@ Returning a placeholder value that falsely implies the peg is healthy is a criti
 
 ## Guardrails: Refusal Conditions
 
-Refuse to output a `GREEN` or `YELLOW` signal if ANY of the following are true:
+Refuse to output a `GREEN`, `YELLOW` or `RED` signal if ANY of the following are true:
 
-1. **BTC price fetch fails**: cannot compute price deviation component of the score
-2. **Stacks API unreachable**: supply and signer pubkey unavailable
-3. **mempool.space unreachable**: cannot verify signer BTC reserve balance
-4. **P2TR derivation fails**: aggregate pubkey returned is malformed
+1. **The derivation fails its self-test**: sBTC's own 2-of-3 test key set does not give sBTC's published address
+2. **The registry's signer data does not check**: not a tuple, no signer set, a key that is not a valid point, a key listed twice, fewer than 1 or more than 16 signers, or a threshold outside 1 to the number of signers
+3. **The supply is not an (ok uint) above zero**
+4. **mempool.space's answer does not check**: unreachable, for another address, or totals that are not whole numbers adding up to a possible balance
+5. **The signers' address holds under half the supply**
+6. **The balance alone is under 0.999 and the payouts cannot be counted**: the chain tip or the address's history did not answer or does not check (a transaction unconfirmed, without a whole block height or id, an input that does not say what it spends, an output without a whole value, or pages out of order), or the last 24 blocks hold more than 4 pages of it
 
-In all refusal cases, set `hodlmm_signal: "DATA_UNAVAILABLE"` and `status: "error"`.
+In all refusal cases, set `hodlmm_signal: "DATA_UNAVAILABLE"` and `status: "error"`, with the reason in `error`. A missing price never refuses: the peg figure is simply left out and the reason said.
 
 ---
 
 ## Decision order
-1. Fetch BTC/USD price from CoinGecko (abort entire run if unavailable)
-2. In parallel: fetch sBTC supply, signer reserve (derive P2TR + query balance), market data, mempool fees, block heights
-3. Compute reserve_ratio = btc_reserve / sbtc_circulating
-4. Derive hodlmm_signal from reserve_ratio thresholds (GREEN/YELLOW/RED)
-5. If any critical data source failed, override signal to DATA_UNAVAILABLE
-6. Compute 0-100 peg health score from price deviation, reserve ratio, congestion
+1. Check the address derivation on sBTC's test key set
+2. In parallel: the registry's signer set and the sBTC supply, then the balance of the address the signer set gives; Bitflow's and CoinGecko's prices; fees; block heights
+3. Any reserve read that fails or does not check: DATA_UNAVAILABLE with the reason, and stop there
+4. Compute reserve_ratio = btc_reserve / sbtc_circulating; under 0.5 is DATA_UNAVAILABLE
+5. Derive hodlmm_signal from reserve_ratio thresholds (GREEN/YELLOW/RED)
+6. Compute the 0-100 health score from the peg (only when the two prices agree), the reserve ratio and congestion. Only RED is critical
 7. Output structured JSON; set process exit code (0=ok, 1=warning, 2=critical, 3=error)
 
 **Human approval:** None required, this skill is fully read-only.
@@ -97,18 +104,18 @@ Always return strict JSON. Never return partial JSON or plain text.
   "hodlmm_signal": "GREEN | YELLOW | RED",
   "reserve_ratio": number,
   "breakdown": {
-    "price_deviation_pct": number,
+    "price_deviation_pct": "number | null (Bitflow's sBTC against CoinGecko's Bitcoin, only when they agree within 3%)",
     "reserve_ratio": number,
-    "mempool_congestion": "low | medium | high",
-    "fee_sat_vb": number,
-    "stacks_block_height": number,
-    "btc_block_height": number,
+    "mempool_congestion": "low | medium | high | null",
+    "fee_sat_vb": "number | null",
+    "stacks_block_height": "number | null",
+    "btc_block_height": "number | null",
     "sbtc_circulating": number,
     "btc_reserve": number,
     "signer_address": string,
-    "btc_price_usd": number,
-    "sbtc_price_usd": number,
-    "peg_source": "sbtc/pbtc-pool | sbtc/stx-derived | unavailable"
+    "btc_price_usd": "number | null",
+    "sbtc_price_usd": "number | null",
+    "peg_source": "what the peg compares, or none: and why"
   },
   "recommendation": "string",
   "alert": boolean
@@ -119,7 +126,7 @@ Always return strict JSON. Never return partial JSON or plain text.
 ```json
 {
   "status": "error",
-  "score": 0,
+  "score": null,
   "risk_level": "unknown",
   "hodlmm_signal": "DATA_UNAVAILABLE",
   "reserve_ratio": null,
@@ -138,8 +145,8 @@ When called programmatically via `runAudit()`, consuming agents should check:
 
 - `hodlmm_signal === "GREEN"` → safe to proceed with HODLMM operations
 - `hodlmm_signal === "YELLOW"` → hold positions, pause new deposits
-- `hodlmm_signal === "RED"` → halt all HODLMM activity immediately
-- `hodlmm_signal === "DATA_UNAVAILABLE"` → treat as RED, alert operator
+- `hodlmm_signal === "RED"` → the reserve was verified short: halt all HODLMM activity immediately
+- `hodlmm_signal === "DATA_UNAVAILABLE"` → could not verify: add nothing, alert operator, run again later; do not exit on this alone
 - `result.alert === true` → pause all dependent operations
-- `process.exitCode === 2` (critical) → halt immediately
+- `process.exitCode === 2` (critical, only on a verified RED) → halt immediately
 - `process.exitCode === 1` (warning) → proceed with caution
