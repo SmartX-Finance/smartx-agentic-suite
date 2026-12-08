@@ -48,7 +48,7 @@ Triple-gate pre-broadcast:
 3. Wallet-address match: refuses to broadcast unless the signing wallet is the position owner
 
 Plus:
-- 4h per-pool cooldown, shared-state with `hodlmm-move-liquidity` and `hodlmm-inventory-balancer` (single source of truth so these skills don't step on each other)
+- 4h per-pool cooldown, kept in this skill's own state file. It is not shared with `hodlmm-move-liquidity`, which keeps a 4h window of its own in a separate file
 - Mempool depth guard: aborts if the Stacks mempool is abnormally deep
 - Password interactive-only, never via env var or flag
 

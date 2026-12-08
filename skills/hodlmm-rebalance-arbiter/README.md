@@ -4,6 +4,8 @@
 
 > **Since 7 December 2026 the reserve is read where it is.** The derivation below from the registry's aggregate key named an address the sBTC signers emptied on 20 October 2026, after sBTC signer release 1.4.0 moved the reserve to a script-path address built from the registry's signer set; the supply fell back to Hiro's stale token metadata. The arbiter now reads `get-current-signer-data`, builds the address as sBTC does, reads the supply only as the contract's `(ok uint)`, and says "could not verify" with the reason (DEGRADED) instead of guessing. A needed rebalance with the reserve at YELLOW is now BLOCKED until it reads GREEN, as the engine's rebalance is. `SKILL.md` describes the current behaviour; the text below is the original submission's.
 
+> **Since 8 December 2026 some skills this text names are in the archive, not this library:** `usdcx-yield-optimizer`, `smart-yield-migrator`, `hermetica-yield-rotator` and the tenure protector. They are kept read-only, and not for use with real funds, at https://github.com/SmartX-Finance/smartx-skills-archive.
+
 ## Skill name
 
 hodlmm-rebalance-arbiter
@@ -25,7 +27,7 @@ Consumes 2 independent signals: bin drift and sBTC peg health, to produce a sing
 | Scenario | Decision |
 |---|---|
 | All GREEN | **REBALANCE**: safe to move |
-| Reserve YELLOW | **REBALANCE**: acceptable risk |
+| ~~Reserve YELLOW~~ | ~~**REBALANCE**: acceptable risk~~ (original submission only; a needed rebalance at YELLOW is now **BLOCKED**) |
 | Any RED | **BLOCKED**: specific reason provided |
 | Any ERROR | **DEGRADED**: fix data sources first |
 | Bins in range | **IN_RANGE**, no rebalance needed |
@@ -102,7 +104,7 @@ Running 3 monitoring skills independently gives you bin drift, tenure timing, an
 | Scenario | Decision |
 |---|---|
 | All GREEN | **REBALANCE**: safe to move |
-| One YELLOW, rest GREEN | **REBALANCE**: acceptable risk |
+| ~~One YELLOW, rest GREEN~~ | ~~**REBALANCE**: acceptable risk~~ (original submission only; a needed rebalance at reserve YELLOW is now **BLOCKED**) |
 | Two+ YELLOW | **BLOCKED**: environment degrading on multiple fronts |
 | Any RED | **BLOCKED**: specific reason provided |
 | Any ERROR | **DEGRADED**: fix data sources first |

@@ -4,19 +4,19 @@ Every skill in this suite is built to refuse. The value is not in what it will d
 
 ## 1. Yield to Gas
 
-**No action is recommended unless the projected return clears its own gas cost by a defined multiple.**
+**A move is weighed against what it costs to make, and both numbers are put in front of whoever decides.**
 
-This is the gate that matters most on real positions. Gas ratio binds long before win rate does. A strategy that is right 70 percent of the time still loses money if each move costs more than it earns, and on smaller positions that is the normal case rather than the edge case.
+This is the figure that matters most on real positions. Gas ratio binds long before win rate does. A strategy that is right 70 percent of the time still loses money if each move costs more than it earns, and on smaller positions that is the normal case rather than the edge case.
 
-Skills implementing a Yield-to-Gas gate directly: `smart-yield-migrator`, `usdcx-yield-optimizer`, `stacks-alpha-engine`.
+In this library `stacks-alpha-engine` computes it: on every option it lists and every deploy it builds, the yield a week would bring against the gas to enter, with any option under three times the gas marked.
 
-The gate is a hard block, not a warning. A migration that fails Yield-to-Gas is not surfaced as a lower-ranked option; it is not surfaced at all.
+It informs and never blocks. Whether a small return is worth a fee is the holder's judgement, so an option that fails the ratio is still shown, with the ratio beside it, rather than hidden or refused. Two skills that used it as a profit gate before recommending a move, `smart-yield-migrator` and `usdcx-yield-optimizer`, are now in the [archive](https://github.com/SmartX-Finance/smartx-skills-archive).
 
 ## 2. Fail closed
 
 **A missing signal is never read as a safe one.**
 
-When a price feed is stale, an API is unreachable, or a peg check cannot complete, the skills that depend on it hold back anything that would add risk rather than proceed on partial information. When the sBTC reserve cannot be verified, `stacks-alpha-engine` refuses every new deposit, borrow, rebalance or migration, and `hodlmm-rebalance-arbiter` answers DEGRADED with the reason instead of a verdict.
+When a price feed is stale, an API is unreachable, or a peg check cannot complete, the skills that depend on it hold back anything that would add risk rather than proceed on partial information. When the sBTC reserve cannot be verified, `stacks-alpha-engine` refuses every new deposit, borrow, rebalance or migration, and `hodlmm-rebalance-arbiter` answers DEGRADED, its verdict for a signal it could not read, with the reason, never REBALANCE, BLOCKED or IN_RANGE.
 
 A missing signal is not read as an alarm either. A reserve that cannot be verified is never reported as RED or as a percentage, never stops a withdrawal, a repayment or the engine's emergency exit, and never by itself triggers `hodlmm-emergency-exit`.
 
@@ -34,19 +34,33 @@ Stacks post-conditions bound what a transaction is allowed to move, and the chai
 
 The suite has real scar tissue here. Known traps documented across these skills include: the post-condition builder having no receive-side assertion, so receive-side pins must be anchored on the pool or sender principal; Granite redeem post-conditions failing on three independent axes (wrong principal, wrong asset name, wrong direction); and DLMM bin identifiers being signed on chain while the API presents them unsigned with an offset.
 
-`hodlmm-inventory-balancer` ships with post-conditions pinned on both the send and receive legs, proven in a live three leg rebalance.
+The plans SmartX has had signed from this library are built in deny mode, so the chain refuses any movement their conditions do not name: `zest-collateral-withdraw`'s Zest withdraw and `hodlmm-move-liquidity`'s move, both signed on mainnet in September 2026 and recorded in [PROVENANCE.md](PROVENANCE.md).
 
 ## 5. Cooldowns and slippage floors
 
-Write-capable HODLMM skills enforce a 4 hour per pool cooldown, so a misfiring loop cannot churn a position. `hodlmm-position-exit` adds per-bin slippage floors, an aggregate minimum-out, and a mempool depth guard, and it prompts for a password interactively rather than accepting one from an environment variable or a command line flag.
+Skills that can write keep a cooldown, so a misfiring loop cannot churn a position. Each keeps its own, in its own state file in the home directory of whoever runs it, so one skill's window never holds back another's. The figures, read from the code:
+
+| Skill | Cooldown | How it is counted |
+|---|---|---|
+| `hodlmm-move-liquidity` | 4 hours | Per pool, from its last signed move. Only `run` and `auto` keep it; `plan` neither checks nor starts it |
+| `hodlmm-position-exit` | 4 hours | Per pool, from its last withdrawal |
+| `stacks-alpha-engine` | 4 hours | One window for every pool, started by a confirmed `rebalance`; until it passes, the engine's guarded writes wait, and its `emergency` withdrawal skips that guard |
+| `hodlmm-emergency-exit` | 30 minutes | One window for every pool, from the last exit plan it built |
+| `zest-collateral-withdraw` | None | |
+
+`hodlmm-bin-guardian` also reports a 4 hour window, read from a file nothing in this library writes, so it holds nothing back unless another tool keeps that file.
+
+`hodlmm-position-exit` adds per-bin slippage floors, an aggregate minimum-out, and a mempool depth guard, and it prompts for a password interactively rather than accepting one from an environment variable or a command line flag.
 
 ## 6. Read-only by default, explicit approval on writes
 
-Skills fall into two shapes.
+Skills fall into three shapes.
 
-**Analysis skills** return information and recommendations with nothing to sign: `zbg-yield-scout`, `sbtc-proof-of-reserve`, `hodlmm-bin-guardian`, `hodlmm-rebalance-arbiter`, `smart-yield-migrator`.
+**Analysis skills** return information and recommendations with nothing to sign: `zbg-yield-scout`, `sbtc-proof-of-reserve`, `hodlmm-bin-guardian`, `hodlmm-rebalance-arbiter`.
 
-**Plan-emitting skills** produce an executable command specification for review rather than firing on their own judgment: `usdcx-yield-optimizer`, `hermetica-yield-rotator`, `hodlmm-emergency-exit`, among others.
+**Plan-emitting skills** produce an executable command specification or an unsigned transaction for review rather than firing on their own judgment: `stacks-alpha-engine`, `hodlmm-emergency-exit`, `zest-collateral-withdraw`, and `hodlmm-move-liquidity` through its `plan` command.
+
+**Self-signing paths** remain in two skills, which sign with the local wallet of whoever runs them: `hodlmm-position-exit`, and `hodlmm-move-liquidity`'s `run` and `auto` commands.
 
 That second shape matters beyond this repository. A skill that can construct a transaction without signing it is a skill that can run under a non-custodial model, where the person holding the keys signs and the agent never does. That is the design SmartX is built on.
 
@@ -69,7 +83,7 @@ What holds today: the suite never takes custody of anyone else's funds, and in S
 What is planned, not built:
 
 - A quantum exposure flag in the Scout stage that marks accounts whose public key is already on chain and holdings that depend on a P2TR signer wallet, shown to the user before capital is deployed. It is advisory only and never blocks an action, because it would apply to almost every active account. If a lookup fails it reports the exposure as unknown rather than guessing. This is a deliberate exception to section 2, and it is safe because the flag never gates a write.
-- A migration skill, once quantum-resistant output types are activated on the chains we run on. Deciding whether a move is worth its cost is what `smart-yield-migrator` already does; the new skill would add building the moves for the user to sign. The same gates apply: fail closed, clear Yield-to-Gas, post-conditions, user signs.
+- A migration skill, once quantum-resistant output types are activated on the chains we run on. Weighing whether a move is worth its cost is what the engine's yield to gas figure already does; the new skill would add building the moves for the user to sign. The same gates apply: fail closed, clear Yield-to-Gas, post-conditions, user signs.
 - Tracking post-quantum work on the layers we run on, including mainnet tests of hash-based signatures for sBTC transfers, and adding peg-level exposure to the `sbtc-proof-of-reserve` verdict when a signer migration path exists.
 
 ## What this model does not cover

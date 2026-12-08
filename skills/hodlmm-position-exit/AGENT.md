@@ -48,7 +48,7 @@ Failing any gate = the tx is never signed.
 
 - **Wallet password is interactive-only.** There is no `--password` flag and no env-var fallback. The skill refuses to sign unless a TTY is attached and the password is typed at the prompt. This is a hard policy: do not wrap the skill in any layer that auto-feeds the password (expect, stdin pipes, pty emulators, docker exec stdin). If you need autonomous rotations, build that on top of a different primitive with explicit human-in-the-loop approval.
 - **Never exit without running `status` first.** Stale position data can surface bins that have already been withdrawn; the router returns early but you've still spent gas.
-- **Never skip the cooldown.** The 4h per-pool cooldown is shared with `hodlmm-move-liquidity` and `hodlmm-inventory-balancer`. If you just rebalanced, you cannot exit until the cooldown clears. Sub-minute sequential HODLMM writes have hit `TooMuchChaining` in production.
+- **Never skip the cooldown.** The 4h per-pool cooldown is this skill's own, kept in `~/.hodlmm-position-exit-state.json`. It is not shared: `hodlmm-move-liquidity` keeps its own 4h window in a separate file, so a move made there does not start this one. If you just moved liquidity in a pool, wait for that transaction to confirm before exiting it. Sub-minute sequential HODLMM writes have hit `TooMuchChaining` in production.
 - **Always check mempool depth.** The runtime check aborts the withdrawal if depth > 0. If you just submitted a tx on the same sender, wait for it to confirm before attempting this write.
 - **Always pair with `nonce-manager` in a multi-write flow.** For "withdraw HODLMM → supply Zest," wrap both writes in the shared nonce coordinator: otherwise the second tx submits with a stale nonce and fails.
 

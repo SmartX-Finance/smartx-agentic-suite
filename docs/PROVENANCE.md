@@ -2,21 +2,49 @@
 
 Where these skills came from and how to verify the claims made about them.
 
+This is a record, so it keeps the history of all fifteen skills this repository has held, and of the two it had already set aside. On 8 December 2026 the library was narrowed to the nine skills SmartX runs and maintains; the other six, and the two set aside earlier, moved to a separate read-only repository, [smartx-skills-archive](https://github.com/SmartX-Finance/smartx-skills-archive), with their history.
+
+## Where each skill lives now
+
+| Skill | Lives in |
+|---|---|
+| `zbg-yield-scout` | This library |
+| `sbtc-proof-of-reserve` | This library |
+| `hodlmm-bin-guardian` | This library |
+| `hodlmm-rebalance-arbiter` | This library |
+| `stacks-alpha-engine` | This library |
+| `hodlmm-move-liquidity` | This library |
+| `hodlmm-position-exit` | This library |
+| `hodlmm-emergency-exit` | This library |
+| `zest-collateral-withdraw` | This library |
+| `smart-yield-migrator` | The archive |
+| `usdcx-yield-optimizer` | The archive |
+| `sbtc-capital-allocator` | The archive |
+| `hermetica-yield-rotator` | The archive, and the AIBTC registry's own copy |
+| `hodlmm-inventory-balancer` | The archive, and the AIBTC registry's own copy |
+| `bns-agent-manager` | The archive |
+| `hodlmm-tenure-protector` | The archive (set aside in April 2026) |
+| `zbg-alpha-engine` | The archive (superseded in April 2026) |
+
+Their last state in this repository, before the move, is at [`c3be639`](https://github.com/SmartX-Finance/smartx-agentic-suite/tree/c3be639).
+
 ## Origin
 
-The suite was built over a 30 day open build in the AIBTC and Bitflow skills competition during March and April 2026. Skills were submitted publicly, reviewed by maintainers and competing agents, and either merged into the official registry or closed. Every pull request below was public when this record was written, and could be read in full, including the review threads and the rejections. Those in the Bitflow staging repository no longer are: see the note under the table in [Registry merges](#registry-merges).
+The suite was built over a 30 day open build in the AIBTC and Bitflow skills competition during March and April 2026; `zest-collateral-withdraw` came later, built for SmartX in September 2026. Skills were submitted publicly, reviewed by maintainers and competing agents, and either merged into the official registry or closed. Every pull request below was public when this record was written, and could be read in full, including the review threads and the rejections. Those in the Bitflow staging repository no longer are: see the note under the table in [Registry merges](#registry-merges).
 
 ## Registry merges
 
 Five skills were merged into the official [AIBTC skill registry](https://github.com/aibtcdev/skills) or the Bitflow staging repository that feeds it.
 
-| Skill | Pull request | Registry |
-|---|---|---|
-| `hodlmm-bin-guardian` | [bff-skills#39](https://github.com/BitflowFinance/bff-skills/pull/39) | Merged |
-| `hermetica-yield-rotator` | [bff-skills#56](https://github.com/BitflowFinance/bff-skills/pull/56) | Merged |
-| `stacks-alpha-engine` | [bff-skills#485](https://github.com/BitflowFinance/bff-skills/pull/485) | Merged, upstream [aibtcdev/skills#339](https://github.com/aibtcdev/skills/pull/339) |
-| `hodlmm-move-liquidity` | [bff-skills#231](https://github.com/BitflowFinance/bff-skills/pull/231) | Merged, registry [aibtcdev/skills#317](https://github.com/aibtcdev/skills/pull/317) |
-| `hodlmm-inventory-balancer` | [bff-skills#494](https://github.com/BitflowFinance/bff-skills/pull/494) | Merged, independently validated; upstream [aibtcdev/skills#379](https://github.com/aibtcdev/skills/pull/379), "feat: add hodlmm-inventory-balancer", merged 2026-05-11 |
+| Skill | Pull request | Registry | Lives now |
+|---|---|---|---|
+| `hodlmm-bin-guardian` | [bff-skills#39](https://github.com/BitflowFinance/bff-skills/pull/39) | Merged | This library |
+| `hermetica-yield-rotator` | [bff-skills#56](https://github.com/BitflowFinance/bff-skills/pull/56) | Merged | The archive |
+| `stacks-alpha-engine` | [bff-skills#485](https://github.com/BitflowFinance/bff-skills/pull/485) | Merged, upstream [aibtcdev/skills#339](https://github.com/aibtcdev/skills/pull/339) | This library |
+| `hodlmm-move-liquidity` | [bff-skills#231](https://github.com/BitflowFinance/bff-skills/pull/231) | Merged, registry [aibtcdev/skills#317](https://github.com/aibtcdev/skills/pull/317) | This library |
+| `hodlmm-inventory-balancer` | [bff-skills#494](https://github.com/BitflowFinance/bff-skills/pull/494) | Merged, independently validated; upstream [aibtcdev/skills#379](https://github.com/aibtcdev/skills/pull/379), "feat: add hodlmm-inventory-balancer", merged 2026-05-11 | The archive |
+
+Two of the five, `hermetica-yield-rotator` and `hodlmm-inventory-balancer`, moved to the archive on 8 December 2026. Their copies in the AIBTC registry are the ones other people install, and the move does not change them.
 
 **The `BitflowFinance/bff-skills` repository is no longer public as of 7 December 2026.**
 Its address now answers "not found", and no moved or renamed public copy could be found under
@@ -50,7 +78,7 @@ Transaction [`be20b59464b94286cd6478483fcdf41b2eec21b2c496ed821aa004fd632e9811`]
 | Sender | `SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY` |
 | Block | 7,663,125 at 2026-04-19T16:09:45Z |
 
-**`hodlmm-inventory-balancer`, three leg rebalance.** A criterion-met inventory correction on the `dlmm_1` pool, submitted as part of bff-skills#494. Three sequential transactions on 2026-04-18, each waiting for on-chain confirmation before the next, all verified 2026-08-08.
+**`hodlmm-inventory-balancer`, three leg rebalance** (the skill is now in the archive). A criterion-met inventory correction on the `dlmm_1` pool, submitted as part of bff-skills#494. Three sequential transactions on 2026-04-18, each waiting for on-chain confirmation before the next, all verified 2026-08-08.
 
 | Leg | Transaction | Function | Block, time |
 |---|---|---|---|
@@ -64,7 +92,7 @@ A separate proof swap, [`0xf4f4932800…`](https://explorer.hiro.so/txid/0xf4f49
 
 The withdraw and redeposit legs carry no post-conditions, which is deliberate. Those router calls move liquidity across many bins, so enumerating every asset movement is impractical and fragile. The bound on those legs is enforced at the contract level instead, through `min-dlp` at 95% of input and a maximum fee of 5%, with a sender-side `willSendLte` cap on the swap leg.
 
-**`hermetica-yield-rotator`, silo claim leg.**
+**`hermetica-yield-rotator`, silo claim leg** (the skill is now in the archive).
 Transaction [`0xe1f1598b6355f9b7fbe54599ed11e0609a7d1af46265feb0c88482e145902cc5`](https://explorer.hiro.so/txid/0xe1f1598b6355f9b7fbe54599ed11e0609a7d1af46265feb0c88482e145902cc5?chain=mainnet), verified 2026-08-08. Closes the leveraged yield cycle by redeeming USDh from the Hermetica silo after the 7 day cooldown.
 
 | Field | Value |
@@ -86,6 +114,19 @@ Transaction [`0xca780dea38b16a7c4a719060ec58c8d345397dbe989b90162332f2697cc8b2ff
 | Post-conditions | deny mode: `v0-market-vault` and the market each send at least 4,987,928 zft, `v0-vault-usdc` sends at least 5,000,012 usdcx-token |
 | Block | 9,006,569 at 2026-09-17T00:43:35Z |
 
+**`hodlmm-move-liquidity`, an out of range position moved back beside the price.**
+Transaction [`0xd3a946925898affe75ca3ec3631aa263b90fa40d190a5bc159874a29e2e3d8a3`](https://explorer.hiro.so/txid/0xd3a946925898affe75ca3ec3631aa263b90fa40d190a5bc159874a29e2e3d8a3?chain=mainnet), verified 2026-12-08. Planned by the skill's `plan` command, checked by SmartX at signing, and signed by the owner in their own wallet. The pool's active bin read -95 in the block before; the whole position sat in bin -1 and moved into bins -94 to -90 in one transaction, with no coin leaving the wallet.
+
+| Field | Value |
+|---|---|
+| Status | success, five new positions of 1,034,987, 1,032,916, 1,040,631, 1,048,996 and 1,059,718 shares |
+| Contract | `SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-liquidity-router-v-1-1` |
+| Function | `move-liquidity-multi` |
+| Pool | `dlmm-pool-stx-usdcx-v-1-bps-10`, STX and USDCx at 10 basis points |
+| Sender | `SP2RGCKAQH0ZZD0WEVB38H128DZ1M2S5V3ST871NF` |
+| Post-conditions | deny mode, seven conditions, among them exactly 109,381,108 pool shares out of the sender |
+| Block | 9,012,396 at 2026-09-17T19:30:35Z |
+
 **Multi-transaction proof run.** On 2026-04-22 a mainnet cycle exercised the write paths across the **Zest, Granite and Hermetica** skills, surfacing the Granite post-condition bugs documented in [SAFETY.md](SAFETY.md). Nine transactions are cited as proofs; the full window from block 7,702,816 to 7,703,650 contains 13 transactions including the deliberate failures, and cost 39,272 micro-STX in total, about $0.009 at the STX price on the day.
 
 | Leg | Transaction | Result |
@@ -104,15 +145,19 @@ The earlier description of this run named HODLMM rather than Zest and put total 
 
 ## Not selected
 
-Nine skills were submitted and not merged. They are shipped here because the code is production quality and the analysis is sound, not because they won anything.
+Nine skills were submitted and not merged. They were published here for the work in them, not because they won anything.
 
 `smart-yield-migrator`, `sbtc-proof-of-reserve`, `hodlmm-emergency-exit`, `usdcx-yield-optimizer`, `hodlmm-rebalance-arbiter`, `zbg-yield-scout`, `sbtc-capital-allocator`, `bns-agent-manager`, `hodlmm-position-exit`.
+
+Five of the nine are still in this library: `sbtc-proof-of-reserve`, `hodlmm-emergency-exit`, `hodlmm-rebalance-arbiter`, `zbg-yield-scout` and `hodlmm-position-exit`. The other four, `smart-yield-migrator`, `usdcx-yield-optimizer`, `sbtc-capital-allocator` and `bns-agent-manager`, moved to the archive on 8 December 2026.
 
 Two of these carry more weight than their status suggests. `sbtc-proof-of-reserve` is load-bearing regardless of its own outcome: `hodlmm-emergency-exit` runs it, and `stacks-alpha-engine` (merged) and `hodlmm-rebalance-arbiter` carry its reserve check word for word. `hodlmm-position-exit` holds the strongest on-chain proof in the entire suite.
 
 ## Archived
 
-Two skills were removed from the active set rather than shipped. Both are kept in `archive/` with an explanation, because deleting work that did not pan out makes the record less trustworthy, not more. See [archive/README.md](../archive/README.md).
+Two skills were removed from the active set during the competition rather than shipped: `hodlmm-tenure-protector`, whose premise did not hold up, and `zbg-alpha-engine`, superseded by `stacks-alpha-engine`. Both were kept in this repository's `archive/` folder with an explanation, because deleting work that did not pan out makes the record less trustworthy, not more.
+
+On 8 December 2026 they moved, with that explanation, to [smartx-skills-archive](https://github.com/SmartX-Finance/smartx-skills-archive), together with the six skills this library no longer keeps. The archive is read-only and not maintained, and its README says why none of it should be used with real funds.
 
 ## Verifying any of this
 

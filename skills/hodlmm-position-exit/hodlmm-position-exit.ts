@@ -46,9 +46,9 @@ const CENTER_BIN_ID = 500;
 // silently push us over the cap.
 const CHUNK_SIZE = 320;
 
-// 4-hour shared cooldown matches hodlmm-move-liquidity and
-// hodlmm-inventory-balancer so a user running the whole HODLMM suite can rely
-// on a single rate limit across all write skills.
+// 4 hours per pool, the same length as hodlmm-move-liquidity's window. Each
+// skill keeps its own state file, so the two windows are not shared: a move
+// made with that skill does not start this one.
 const COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
 const FETCH_TIMEOUT = 30_000;

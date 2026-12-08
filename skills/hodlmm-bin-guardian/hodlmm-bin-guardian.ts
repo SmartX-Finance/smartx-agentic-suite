@@ -56,10 +56,9 @@ interface HodlmmBin {
   // every bin as zero: a wallet with 232 bins of liquidity looked empty. That
   // used to surface as a wrong REBALANCE; once "nothing there" became its own
   // answer it would have told a real holder they hold nothing, which is the
-  // worse direction. Checked 12 September: hodlmm-position-exit reads both, but
-  // hodlmm-emergency-exit and sbtc-capital-allocator still read only the old
-  // name, so against today's endpoint they see every bin as zero. Their own fix,
-  // not this one's.
+  // worse direction. Checked 12 September: hodlmm-position-exit reads both, and
+  // hodlmm-emergency-exit has read both since. sbtc-capital-allocator, which
+  // read only the old name, is no longer in this library (it is archived).
   user_liquidity?: string | number;
   userLiquidity?:  string | number;
 }

@@ -160,13 +160,14 @@ This skill is the decision layer in the HODLMM LP lifecycle:
 
 | Phase | Skill | Role |
 |-------|-------|------|
-| Entry | usdcx-yield-optimizer | Where to deploy capital |
-| Monitor | bin-guardian, sbtc-reserve | Watch for drift and peg health |
+| Entry | zbg-yield-scout, stacks-alpha-engine | Where to deploy capital, and the deposit |
+| Monitor | hodlmm-bin-guardian, sbtc-proof-of-reserve | Watch for drift and peg health |
 | **Act** | **hodlmm-rebalance-arbiter** | **Should I rebalance now? GO or WAIT** |
-| Optimize | smart-yield-migrator, hermetica-yield-rotator | Move between protocols |
-| Exit | hodlmm-emergency-exit | Get out when things break |
+| Rebalance | hodlmm-move-liquidity | Move the drifted position back around the active bin |
+| Optimize | stacks-alpha-engine (`migrate`) | Move between protocols |
+| Exit | hodlmm-emergency-exit, hodlmm-position-exit | Get out when things break, or on request |
 
-The arbiter sits between monitoring and action. Without it, monitoring skills output signals that nobody synthesizes: an LP has to manually cross-reference 3 outputs every time they consider a rebalance.
+The arbiter sits between monitoring and action. Without it, monitoring skills output signals that nobody synthesizes: an LP has to manually cross-reference 2 outputs every time they consider a rebalance.
 
 ## Known constraints
 

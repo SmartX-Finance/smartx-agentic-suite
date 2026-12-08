@@ -2,9 +2,9 @@
 
 ## Composition, not features
 
-These skills are not fifteen separate tools. They are stages in one pipeline, and the interesting behaviour comes from what they feed each other.
+These skills are not nine separate tools. They are stages in one pipeline, and the interesting behaviour comes from what they feed each other.
 
-The clearest example is `hodlmm-rebalance-arbiter`. On its own it does nothing: it reads no chain state and moves no capital. It consumes two independent signals, bin drift from `hodlmm-bin-guardian` and peg health from `sbtc-proof-of-reserve`, and collapses them into a single verdict of REBALANCE, BLOCKED or IN_RANGE, or DEGRADED when a signal could not be read. That verdict is what a write-capable skill acts on.
+The clearest example is `hodlmm-rebalance-arbiter`. It moves no capital and signs nothing. It reads the two signals that `hodlmm-bin-guardian` and `sbtc-proof-of-reserve` each produce on their own, measuring both itself: bin drift, from the pool's bins and the wallet's position on Bitflow, and peg health, from the sBTC contracts on Stacks and the signers' address on Bitcoin. It collapses them into a single verdict of REBALANCE, BLOCKED or IN_RANGE, or DEGRADED when a signal could not be read. That verdict is what a write-capable skill acts on.
 
 The same pattern repeats. `hodlmm-emergency-exit` composes peg safety with bin-range analysis to decide whether to pull everything out. `stacks-alpha-engine` runs proof-of-reserve verification as one stage of a multi gate pipeline before it will execute anything.
 
@@ -13,34 +13,34 @@ Signal producers stay separate from decision makers, and decision makers stay se
 ## The pipeline
 
 ```
-   SCAN                VERIFY             DECIDE            ACT
-   ----                ------             ------            ---
-zbg-yield-scout ---.
-smart-yield-       |
-  migrator --------+--> sbtc-proof-of- --+--> hodlmm-      --+--> hodlmm-move-
-hodlmm-bin-        |      reserve        |    rebalance-     |      liquidity
-  guardian --------'                     |    arbiter        |
-                                         |                   +--> hodlmm-inventory-
-                                         |                   |      balancer
-                                         '--> sbtc-capital-  |
-                                              allocator      +--> hodlmm-position-
-                                              usdcx-yield-   |      exit
-                                              optimizer      |
-                                              hermetica-     '--> hodlmm-emergency-
-                                              yield-rotator         exit
+   SCAN               VERIFY             DECIDE                  ACT
+   ----               ------             ------                  ---
+zbg-yield-scout --.
+                  |
+hodlmm-bin-       +--> sbtc-proof-of- --+--> hodlmm-rebalance- ---> hodlmm-move-
+  guardian -------'      reserve        |      arbiter               liquidity
+                                        |
+                                        +--> stacks-alpha-engine, which decides
+                                        |      and builds its own deposit,
+                                        |      withdraw and migrate plans
+                                        |
+                                        '--> hodlmm-emergency- ---> a full
+                                               exit                 withdrawal plan
+
+   EXIT ON REQUEST, no verdict needed: hodlmm-position-exit, zest-collateral-withdraw
 ```
+
+Some stages were filled only by skills that are now in the [archive](https://github.com/SmartX-Finance/smartx-skills-archive), and they are not in this picture: allocating sBTC between HODLMM and Zest (`sbtc-capital-allocator`), ranking USDCx venues (`usdcx-yield-optimizer`), weighing a migration against its gas (`smart-yield-migrator`), rotating between Hermetica and HODLMM (`hermetica-yield-rotator`), correcting a position's token ratio (`hodlmm-inventory-balancer`) and managing a `.btc` name (`bns-agent-manager`). Where capital should go is answered here by `zbg-yield-scout` and the engine's `scan`, and a move between protocols by the engine's `migrate`. Nothing in this library corrects a position's token ratio or manages a `.btc` name.
 
 ## Protocol coverage
 
 | Protocol | What the suite reads and does |
 |---|---|
-| **Bitflow HODLMM** | Concentrated liquidity across bins. Pool state, active bin, position range, deposit, withdraw, atomic move, inventory rebalance |
-| **Zest** | Lending supply and yield comparison. Borrow paths are USDh only, a constraint proven the hard way |
-| **Hermetica** | USDh staking APY, stake, unstake, withdraw-claim, silo claim and cross protocol rotation |
+| **Bitflow HODLMM** | Concentrated liquidity across bins. Pool state, active bin, position range, deposit, withdraw, atomic move |
+| **Zest** | Lending supply, yield comparison and taking collateral back out. Borrow paths are USDh only, a constraint proven the hard way |
+| **Hermetica** | USDh staking APY, stake and unstake. The silo claim after the cooldown is described to the holder, not built |
 | **Granite** | Yield scanning and LP position reads |
-| **ALEX** | APY comparison for migration decisions |
 | **sBTC** | Peg reserve verification against real BTC backing |
-| **BNS** | On-chain `.btc` identity registration, transfer and management |
 
 ## Data sources
 
