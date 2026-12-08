@@ -19,7 +19,7 @@ When the active bin drifts away from your LP position, move your liquidity to th
 
 The active bin is where all trades flow and fees accrue. Capital in any other bin earns zero. This skill concentrates your liquidity where it earns.
 
-The `auto` command runs as an autonomous rebalancer: it monitors all pools on a configurable interval and automatically moves liquidity when drift exceeds a threshold. No manual intervention required. Set it, and the agent keeps your capital in the active bin around the clock.
+The `auto` command runs as an autonomous rebalancer: it monitors all pools on a configurable interval and automatically moves liquidity when drift exceeds a threshold. No manual intervention required. Set it, and the agent keeps your capital in the bins around the active bin around the clock.
 
 ## Why agents need it
 

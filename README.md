@@ -230,7 +230,7 @@ The archive makes no such promise. It is not maintained, a review of all fifteen
 October 2026 found problems in each of the seven, and its README names them and says plainly not
 to use them with real funds. The same review also found things to fix in skills kept here, and
 those are being fixed in this library, starting with the move skill's manual, which now says plainly
-that its `run` and `auto` commands sign with no loss limit. Their history went with them, and their
+that its `run` and `auto` commands sign with no loss limit. The seven's history went with them, and their
 state in this repository before the split is kept at
 [`c3be639`](https://github.com/SmartX-Finance/smartx-agentic-suite/tree/c3be639).
 

@@ -400,6 +400,10 @@ async function executeMove(
     // the value-conservation work regardless of min-dlp=1n.
     // Follow-up (v2): price-aware min-dlp = 95% × (price_from / price_to) × amount
     // to keep per-bin slippage protection while surviving cross-bin conversions.
+    // (Added later: v2 was not built, and this is NOT a loss limit for `run` and
+    // `auto`. They sign in allow mode with no post-conditions, so nothing in the
+    // transaction bounds what comes back; see the README's security notes. Only
+    // `plan` carries a floor, 99.5% in deny mode.)
     const minDlp = 1n;
     const maxFee = amt * 5n / 100n;
     return tupleCV({
