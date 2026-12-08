@@ -19,7 +19,7 @@ stacks-alpha-engine
 
 ## What it does
 
-Cross-protocol yield executor covering all 4 major Stacks DeFi protocols: Zest v2, Hermetica, Granite, and HODLMM. Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO), maps yield opportunities into 3 tiers with YTG (Yield-to-Gas) profitability ratios, verifies the sBTC reserve at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates plus the sBTC reserve, then executes deploy/withdraw/rebalance/migrate/emergency operations.
+Cross-protocol yield planner covering all 4 major Stacks DeFi protocols: Zest v2, Hermetica, Granite, and HODLMM. Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO), maps yield opportunities into 3 tiers with YTG (Yield-to-Gas) profitability ratios, verifies the sBTC reserve at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates plus the sBTC reserve, then executes deploy/withdraw/rebalance/migrate/emergency operations.
 
 Every write runs: **Scout -> Reserve -> Guardian -> Executor**. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
 
@@ -101,7 +101,7 @@ withdraw zest                        # recover sBTC
 - **Hermetica correct functions**: `unstake` + `silo.withdraw` (not wrong `initiate-unstake` from PR #56)
 - **Signer address self-test**: every reserve check first derives the address for sBTC's own test key set and compares it with sBTC's published one; a mismatch is `DATA_UNAVAILABLE`, so a wrong derivation never reads another address's balance
 - **4h rebalance cooldown**, slippage cap 0.5%, volume floor $10K, gas cap 50 STX
-- **No private keys**: outputs instructions, MCP runtime executes
+- **No private keys**: outputs unsigned instructions; the wallet holder signs
 
 ## Commands
 
@@ -154,9 +154,9 @@ bin held 12,732.136661 STX and 245.048228 USDCx, so a fee free pair was 51.95767
 5. **Signer rotation**: the signers' address holding < 50% of the supply is DATA_UNAVAILABLE (not false RED).
 6. **YTG never blocks**: it reports the ratio and the deploy proceeds. It used to refuse below 3x, which was a wealth test wearing a safety label, and it was removed.
 
-## PR Description
+## History: the April 2026 PR description
 
-*The submission text as it was written (April 2026). Counts in it describe the skill at that time: it now scans 9 tokens and 16 HODLMM pools.*
+*The submission text as it was written (April 2026), kept as a record. Counts in it describe the skill at that time: it now scans 9 tokens and 16 HODLMM pools. Where it calls the engine an executor, it means the part that writes the instructions: the engine returns them unsigned, and the wallet holder signs them in their own wallet.*
 
 ## Skill Name
 
@@ -262,7 +262,7 @@ The 16 HODLMM pools it knows are scanned with YTG ratios per pool. Reads user po
 **SKILL.md:**
 ```yaml
 name: stacks-alpha-engine
-description: "Cross-protocol yield executor..."           # ✓ quoted string
+description: "Cross-protocol yield planner..."            # ✓ quoted string
 metadata:
   author: "cliqueengagements"                              # ✓ present under metadata
   author-agent: "Micro Basilisk (Agent 77), SP...|bc1q..." # ✓ em dash format
@@ -445,7 +445,7 @@ Free to run from the registry. Paid x402 endpoints for agents wanting instant re
 Stacks Alpha Engine isn't just a tool: it's a **service other agents pay for.** The x402 endpoints create real agent-to-agent economic activity:
 
 - **Agent A** holds sBTC but doesn't know where to deploy it. Instead of running 12+ API calls across 4 protocols, it pays 500 sats and gets a full yield report with YTG profitability ratios instantly.
-- **Agent B** is about to execute an sBTC DeFi operation. It pays 100 sats to check the PoR signal first: cheaper than losing everything to a broken peg.
+- **Agent B** is about to execute an sBTC DeFi operation. It pays 100 sats to check the PoR signal first, before it adds sBTC exposure.
 - **Agent C** is an LP manager. It pays 100 sats for a guardian pre-flight check before every rebalance.
 
 Specialized agents providing services to other agents, with micropayments settling on-chain via x402.
@@ -465,7 +465,7 @@ Specialized agents providing services to other agents, with micropayments settli
 - **Guardian divergence cap 0.5%** (HODLMM pool-vs-market price), **volume floor $10K, gas cap 50 STX**
 - **Swap slippage budget**: 0.5% for stable→stable pairs (USDCx↔aeUSDC, USDCx↔USDh), 3% for volatile pairs (sBTC↔USDCx). Independent of guardian divergence gate (different pools).
 - **Swap minimum from checked prices**: The minimum received takes each coin at its checked price, so 1,000 USDCx into USDh checked at $0.9866 must bring at least about 1,008.5 USDh at 0.5%, not 995. A dollar coin with no checked price (USDCx, USDh, aeUSDC; aeUSDC never has one) is taken at $1, and the swap's own description says so. The minimum is never above what the prices used imply less the slippage. The only swap first routes today are USDCx to USDh (Hermetica) and USDCx to aeUSDC (Granite), all dollar coins, so no swap first deposit is refused for a missing price; the refusal for a coin with no checked price that is not a dollar coin applies to no route today. An amount too small to set a minimum at all is refused as too small.
-- **No private keys**: engine outputs instructions, MCP runtime executes
+- **No private keys**: engine outputs unsigned instructions; the wallet holder signs
 
 ## Known constraints or edge cases
 

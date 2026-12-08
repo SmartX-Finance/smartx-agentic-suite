@@ -32,13 +32,13 @@ The skill never holds a wallet's key and never signs. Its order is:
 - Relay the reason from the JSON output, plainly.
 - A `status: "error"` is a failed Hiro or Bitflow read. Try `plan` once more; it is not a verdict on the position.
 - Common refusals: `NO_POSITION`, `COVERS_PRICE`, `ALREADY_BESIDE_PRICE`, `TOO_MANY_BINS`, `MIXED_BIN`,
-  `EMPTY_DESTINATION`, `DUST`, `POOR_DESTINATION`, `UNREVIEWED_CORE`, `READ_FAILED`. Each comes with a next step in
-  `data.next`.
+  `EMPTY_DESTINATION`, `DUST`, `POOR_DESTINATION`, `UNREVIEWED_CORE`, `READ_FAILED`, `BAD_LEG` (a leg asks to move
+  more shares than its bin holds, or none: read the position again). Each comes with a next step in `data.next`.
 
 ## After the person signs
 
 - The transaction id comes from their wallet, not from this skill.
-- Suggest running `scan` again once it confirms (usually 10 to 20 minutes) to see the position back beside the price.
+- Suggest running `scan` again once it confirms, to see the position back beside the price.
 
 ## History
 

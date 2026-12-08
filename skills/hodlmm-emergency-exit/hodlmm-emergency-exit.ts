@@ -425,7 +425,7 @@ function buildWithdrawCommands(binIds: number[], poolId: string): McpCommand[] {
  * import { evaluateExit } from "../hodlmm-emergency-exit/hodlmm-emergency-exit.ts"
  * const result = await evaluateExit({ wallet: "SP...", poolId: "dlmm_1" })
  * if (result.decision === "EXIT") {
- *   // Execute result.data.mcp_commands
+ *   // Output the emergency exit command: hand result.data.mcp_commands to the wallet holder to sign
  * }
  */
 export async function evaluateExit(opts: {
@@ -658,7 +658,7 @@ program
 
 program
   .command("run")
-  .description("Evaluate HODLMM position and execute emergency exit if conditions met")
+  .description("Evaluate HODLMM position and output the emergency exit command if conditions met")
   .requiredOption("--wallet <address>", "STX wallet address holding the HODLMM position")
   .option("--pool-id <id>", "HODLMM pool ID", DEFAULT_POOL_ID)
   .option("--confirm", "Include the withdrawal command for the wallet holder to sign. Without this flag, dry-run only.", false)

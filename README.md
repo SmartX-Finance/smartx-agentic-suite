@@ -106,16 +106,20 @@ name. `stacks-alpha-engine` returns unsigned contract calls, in deny mode apart 
 listed in its `SKILL.md` (DLMM swaps, in allow mode with what leaves and what comes back both
 pinned, and the Hermetica unstake, in allow mode as a known defect that SmartX will not put up for
 signing), and commands for a wallet tool to build into a transaction. `hodlmm-emergency-exit`
-returns one such wallet tool command for the pool it checks. A test, `tools/no-signing.test.ts`,
-fails if any skill's code signs, broadcasts, or loads a wallet package. Earlier versions of
-`hodlmm-move-liquidity` also had `run` and `auto`, which signed with the local wallet of whoever ran
-them; both were removed on 8 December 2026, and section 6 of [docs/SAFETY.md](docs/SAFETY.md) says
-what each skill does.
+returns one such wallet tool command for the pool it checks. The engine's `requires` field lists
+`wallet, signing`: that names what the person's own wallet tool provides, never a key the skill
+holds. A test, `tools/no-signing.test.ts`, fails if a skill's code names a known signing or
+broadcast call, imports a wallet or encryption package, mentions a private key, a recovery phrase
+or a password, or starts a program other than `bun run`. It checks names, so it is a guard rather
+than a proof.
+Earlier versions of `hodlmm-move-liquidity` also had `run` and `auto`, which signed with the local
+wallet of whoever ran them; both were removed on 8 December 2026, and section 6 of
+[docs/SAFETY.md](docs/SAFETY.md) says what each skill does.
 
 ## Running a skill
 
 Each skill is a [Bun](https://bun.sh) program with a command line entry point. There is no
-`package.json` in this repository yet, so install the packages the skills import first:
+`package.json` in this repository yet, so install what the skills need first:
 
 ```sh
 git clone https://github.com/SmartX-Finance/smartx-agentic-suite.git
@@ -227,8 +231,8 @@ The archive makes no such promise. It is not maintained, a review of all fifteen
 October 2026 found problems in each of the seven, and its README names them and says plainly not
 to use them with real funds. The same review also found things to fix in skills kept here, and
 those are being fixed in this library, starting with the move skill: its `run` and `auto` commands,
-which signed with no loss limit, were removed on 8 December 2026. The seven's history went with
-them, and their state in this repository before the split is kept at
+which signed in allow mode with a floor of one share per bin, were removed on 8 December 2026. The
+seven's history went with them, and their state in this repository before the split is kept at
 [`c3be639`](https://github.com/SmartX-Finance/smartx-agentic-suite/tree/c3be639).
 
 ## Repository layout
@@ -236,7 +240,7 @@ them, and their state in this repository before the split is kept at
 ```
 skills/     8 skills, each with SKILL.md, AGENT.md, README.md and a TypeScript implementation
 docs/       architecture, safety model and provenance
-tools/      the test runner, and the test that no skill signs or broadcasts
+tools/      the test runner, and the guard test against signing code in the skills
 ```
 
 ## Contributing

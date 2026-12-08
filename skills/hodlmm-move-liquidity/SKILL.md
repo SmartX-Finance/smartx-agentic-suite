@@ -75,7 +75,8 @@ bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts plan --wallet <STX_ADDRES
   moves, split evenly over the five destinations.
 - Refuses (`status: "blocked"`, `data.code`): `NO_POSITION`, `COVERS_PRICE` (straddles the price or holds its bin),
   `ALREADY_BESIDE_PRICE`, `TOO_MANY_BINS` (more than 10), `MIXED_BIN`, `EMPTY_DESTINATION`, `DUST`,
-  `POOR_DESTINATION` (a leg could claim back under 99 percent of what it moved), `UNREVIEWED_CORE`, `READ_FAILED`.
+  `POOR_DESTINATION` (a leg could claim back under 99 percent of what it moved), `UNREVIEWED_CORE`, `READ_FAILED`,
+  `BAD_LEG` (a leg asks to move more shares than its bin holds, or none: the position changed, read it again).
 - `min-dlp` per leg is the shares the core will mint, simulated leg by leg with the core's own arithmetic, less half
   a percent.
 - Deny mode: the wallet sends exactly the shares moved of `<pool>::pool-token`, plus one `maybe-sent`

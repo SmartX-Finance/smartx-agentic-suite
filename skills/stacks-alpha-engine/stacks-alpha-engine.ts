@@ -4774,7 +4774,7 @@ export function buildDeployInstructions(
                 type: "tuple",
                 value: {
                   "active-bin-id-offset": { type: "int", value: b.activeBinOffset },
-                  // 5% ceiling per side, the same one hodlmm-move-liquidity uses.
+                  // 5% ceiling per side. (hodlmm-move-liquidity's plan sends 0: its legs never enter the active bin.)
                   "max-x-liquidity-fee": { type: "uint", value: String((BigInt(b.xAmount) * 5n) / 100n) },
                   "max-y-liquidity-fee": { type: "uint", value: String((BigInt(b.yAmount) * 5n) / 100n) },
                   // Any positive share count means the deposit routed correctly.

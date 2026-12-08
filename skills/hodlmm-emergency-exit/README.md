@@ -3,6 +3,10 @@
 
 > **Since 7 December 2026 an unverified reserve is never an exit by itself.** The reserve check read an address the sBTC signers had emptied and reported RED against a fully backed sBTC, and this skill told holders to exit. Now only a reserve verified below its backing is an exit on reserve grounds; `DATA_UNAVAILABLE` is a warning not to add liquidity, said beside the range decision, and so is `YELLOW`, which is how a withdrawal still settling reads. A run that could not be evaluated is decision `ERROR`, never `EXIT`. `SKILL.md` and `AGENT.md` describe the current behaviour; the text below is the original submission's.
 
+## History: the Day 5 submission
+
+Everything below is the skill's competition submission (Day 5), kept as a record apart from one line on fees corrected on 7 December 2026. Where it differs from [SKILL.md](SKILL.md), SKILL.md describes the skill today. Where it says a human or orchestrator executes the commands, that means the wallet holder's own wallet tool signs them: the skill only outputs them.
+
 ## Skill Name
 
 hodlmm-emergency-exit
