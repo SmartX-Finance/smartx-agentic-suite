@@ -4,7 +4,7 @@
  *
  * When the active bin drifts away from your LP position, this skill moves
  * liquidity from old bins to bins centered on the current active bin.
- * One atomic transaction via move-relative-liquidity-multi.
+ * One atomic transaction via move-liquidity-multi.
  *
  * Commands:
  *   doctor: check APIs, wallet, pool access

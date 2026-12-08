@@ -130,8 +130,10 @@ bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts plan --wallet <STX_ADDRES
   lands it further off.
   A destination another provider empties in that window mints 1000 shares to the burn address (about 0.01 percent)
   or aborts. No path burns shares without minting.
-- `maybe-sent` is the SIP-040 condition (wire code 18), accepted by the node from epoch 3.4. As of 17 September 2026
-  no deny mode move built this way has been signed on mainnet, so the first signing also proves the wallet shows it.
+- `maybe-sent` is the SIP-040 condition (wire code 18), accepted by the node from epoch 3.4. The first deny mode move
+  built this way was signed on mainnet on 17 September 2026 (block 9,012,396, transaction
+  [`d3a94692...e2e3d8a3`](https://explorer.hiro.so/txid/0xd3a946925898affe75ca3ec3631aa263b90fa40d190a5bc159874a29e2e3d8a3?chain=mainnet),
+  six `maybe-sent` conditions and one `sent-equal-to`), in the owner's own wallet, so a wallet does accept it.
 
 ### install-packs
 
