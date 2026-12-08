@@ -165,7 +165,7 @@ This skill is the decision layer in the HODLMM LP lifecycle:
 | **Act** | **hodlmm-rebalance-arbiter** | **Should I rebalance now? GO or WAIT** |
 | Rebalance | hodlmm-move-liquidity | Move the drifted position back around the active bin |
 | Optimize | stacks-alpha-engine (`migrate`) | Move between protocols |
-| Exit | hodlmm-emergency-exit, hodlmm-position-exit | Get out when things break, or on request |
+| Exit | hodlmm-emergency-exit, stacks-alpha-engine (`withdraw`) | Get out when things break, or on request |
 
 The arbiter sits between monitoring and action. Without it, monitoring skills output signals that nobody synthesizes: an LP has to manually cross-reference 2 outputs every time they consider a rebalance.
 

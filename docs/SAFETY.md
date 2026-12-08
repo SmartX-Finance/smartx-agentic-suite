@@ -43,14 +43,13 @@ Skills that can write keep a cooldown, so a misfiring loop cannot churn a positi
 | Skill | Cooldown | How it is counted |
 |---|---|---|
 | `hodlmm-move-liquidity` | 4 hours | Per pool, from its last signed move. Only `run` and `auto` keep it; `plan` neither checks nor starts it |
-| `hodlmm-position-exit` | 4 hours | Per pool, from its last withdrawal |
-| `stacks-alpha-engine` | 4 hours | One window for every pool, started by a confirmed `rebalance`; until it passes, the engine's guarded writes wait, and its `emergency` withdrawal skips that guard |
+| `stacks-alpha-engine` | 4 hours | One window for every pool, started when `rebalance --confirm` returns its instructions, whether or not they are then signed or land. Until it passes, `deploy`, `withdraw`, `rebalance`, `migrate`, `borrow` and `repay` are all refused, previews included, so a withdrawal or a repayment waits too. Only `emergency`, which takes everything out, skips it |
 | `hodlmm-emergency-exit` | 30 minutes | One window for every pool, from the last exit plan it built |
 | `zest-collateral-withdraw` | None | |
 
 `hodlmm-bin-guardian` also reports a 4 hour window, read from a file nothing in this library writes, so it holds nothing back unless another tool keeps that file.
 
-`hodlmm-position-exit` adds per-bin slippage floors, an aggregate minimum-out, and a mempool depth guard, and it prompts for a password interactively rather than accepting one from an environment variable or a command line flag.
+Slippage floors are each skill's own. `hodlmm-move-liquidity`'s `plan` asks the pool for at least 99.5% of the shares it expects each leg to mint, and refuses a move that could claim back less than 99% of the value moved; `zest-collateral-withdraw` sets the coin it expects back as a minimum the vault itself enforces, and repeats it as a deny mode condition. `hodlmm-move-liquidity`'s `run` and `auto`, which sign for themselves, ask for at least one share per bin and attach no post-conditions, so they rest on the router's own checks.
 
 ## 6. Read-only by default, explicit approval on writes
 
@@ -60,7 +59,7 @@ Skills fall into three shapes.
 
 **Plan-emitting skills** produce an executable command specification or an unsigned transaction for review rather than firing on their own judgment: `stacks-alpha-engine`, `hodlmm-emergency-exit`, `zest-collateral-withdraw`, and `hodlmm-move-liquidity` through its `plan` command.
 
-**Self-signing paths** remain in two skills, which sign with the local wallet of whoever runs them: `hodlmm-position-exit`, and `hodlmm-move-liquidity`'s `run` and `auto` commands.
+**Self-signing paths** remain in one skill, which signs with the local wallet of whoever runs it: `hodlmm-move-liquidity`, through its `run` and `auto` commands. They unlock that wallet with packages this repository does not pin, and there is no lockfile yet, so whoever installs them gets the newest version published that day; [Who signs](../README.md#safety-model) in the README says what that means. `hodlmm-position-exit`, which also signed for itself, moved to the [archive](https://github.com/SmartX-Finance/smartx-skills-archive) on 8 December 2026.
 
 That second shape matters beyond this repository. A skill that can construct a transaction without signing it is a skill that can run under a non-custodial model, where the person holding the keys signs and the agent never does. That is the design SmartX is built on.
 

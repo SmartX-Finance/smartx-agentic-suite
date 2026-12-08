@@ -2,7 +2,7 @@
 
 ## Composition, not features
 
-These skills are not nine separate tools. They are stages in one pipeline, and the interesting behaviour comes from what they feed each other.
+These skills are not eight separate tools. They are stages in one pipeline, and the interesting behaviour comes from what they feed each other.
 
 The clearest example is `hodlmm-rebalance-arbiter`. It moves no capital and signs nothing. It reads the two signals that `hodlmm-bin-guardian` and `sbtc-proof-of-reserve` each produce on their own, measuring both itself: bin drift, from the pool's bins and the wallet's position on Bitflow, and peg health, from the sBTC contracts on Stacks and the signers' address on Bitcoin. It collapses them into a single verdict of REBALANCE, BLOCKED or IN_RANGE, or DEGRADED when a signal could not be read. That verdict is what a write-capable skill acts on.
 
@@ -27,10 +27,10 @@ hodlmm-bin-       +--> sbtc-proof-of- --+--> hodlmm-rebalance- ---> hodlmm-move-
                                         '--> hodlmm-emergency- ---> a full
                                                exit                 withdrawal plan
 
-   EXIT ON REQUEST, no verdict needed: hodlmm-position-exit, zest-collateral-withdraw
+   EXIT ON REQUEST, no verdict needed: zest-collateral-withdraw
 ```
 
-Some stages were filled only by skills that are now in the [archive](https://github.com/SmartX-Finance/smartx-skills-archive), and they are not in this picture: allocating sBTC between HODLMM and Zest (`sbtc-capital-allocator`), ranking USDCx venues (`usdcx-yield-optimizer`), weighing a migration against its gas (`smart-yield-migrator`), rotating between Hermetica and HODLMM (`hermetica-yield-rotator`), correcting a position's token ratio (`hodlmm-inventory-balancer`) and managing a `.btc` name (`bns-agent-manager`). Where capital should go is answered here by `zbg-yield-scout` and the engine's `scan`, and a move between protocols by the engine's `migrate`. Nothing in this library corrects a position's token ratio or manages a `.btc` name.
+Some stages were filled only by skills that are now in the [archive](https://github.com/SmartX-Finance/smartx-skills-archive), and they are not in this picture: allocating sBTC between HODLMM and Zest (`sbtc-capital-allocator`), ranking USDCx venues (`usdcx-yield-optimizer`), weighing a migration against its gas (`smart-yield-migrator`), rotating between Hermetica and HODLMM (`hermetica-yield-rotator`), correcting a position's token ratio (`hodlmm-inventory-balancer`), managing a `.btc` name (`bns-agent-manager`), and withdrawing a HODLMM position to the wallet on request, signed by the skill itself (`hodlmm-position-exit`). Where capital should go is answered here by `zbg-yield-scout` and the engine's `scan`, and a move between protocols by the engine's `migrate`. A HODLMM position comes back to the wallet through the engine's `withdraw`, which writes the steps for an agent's wallet to carry out rather than signing them, or through `hodlmm-emergency-exit` when its conditions are met. Nothing in this library corrects a position's token ratio or manages a `.btc` name.
 
 ## Protocol coverage
 
@@ -48,6 +48,7 @@ Skills read live state. There is no cached snapshot layer and no indexer of our 
 
 - **Hiro API** for Stacks chain state, contract reads and transaction status
 - **Bitflow app API** for HODLMM pool state and native price data
+- **mempool.space** for the Bitcoin chain: the sBTC signers' address, its balance and its recent payouts, read by the reserve check that `sbtc-proof-of-reserve`, `hodlmm-rebalance-arbiter` and `stacks-alpha-engine` each run
 - **Protocol contracts directly** through read-only calls where an API would lag or mislead
 
 That last point is a deliberate correctness choice. The DLMM active bin identifier is signed on chain but presented unsigned with an offset by the API, and the Bitflow active-bin cache can lag reality. Skills that care about correctness cross-check on chain before broadcasting rather than trusting the convenience endpoint.

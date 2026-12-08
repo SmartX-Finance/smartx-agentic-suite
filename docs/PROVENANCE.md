@@ -2,7 +2,7 @@
 
 Where these skills came from and how to verify the claims made about them.
 
-This is a record, so it keeps the history of all fifteen skills this repository has held, and of the two it had already set aside. On 8 December 2026 the library was narrowed to the nine skills SmartX runs and maintains; the other six, and the two set aside earlier, moved to a separate read-only repository, [smartx-skills-archive](https://github.com/SmartX-Finance/smartx-skills-archive), with their history.
+This is a record, so it keeps the history of all fifteen skills this repository has held, and of the two it had already set aside. On 8 December 2026 the library was narrowed to the eight skills SmartX runs and maintains; the other seven, and the two set aside earlier, moved to a separate read-only repository, [smartx-skills-archive](https://github.com/SmartX-Finance/smartx-skills-archive), with their history.
 
 ## Where each skill lives now
 
@@ -14,7 +14,6 @@ This is a record, so it keeps the history of all fifteen skills this repository 
 | `hodlmm-rebalance-arbiter` | This library |
 | `stacks-alpha-engine` | This library |
 | `hodlmm-move-liquidity` | This library |
-| `hodlmm-position-exit` | This library |
 | `hodlmm-emergency-exit` | This library |
 | `zest-collateral-withdraw` | This library |
 | `smart-yield-migrator` | The archive |
@@ -23,10 +22,11 @@ This is a record, so it keeps the history of all fifteen skills this repository 
 | `hermetica-yield-rotator` | The archive, and the AIBTC registry's own copy |
 | `hodlmm-inventory-balancer` | The archive, and the AIBTC registry's own copy |
 | `bns-agent-manager` | The archive |
+| `hodlmm-position-exit` | The archive |
 | `hodlmm-tenure-protector` | The archive (set aside in April 2026) |
 | `zbg-alpha-engine` | The archive (superseded in April 2026) |
 
-Their last state in this repository, before the move, is at [`c3be639`](https://github.com/SmartX-Finance/smartx-agentic-suite/tree/c3be639).
+Their state in this repository before the split is at [`c3be639`](https://github.com/SmartX-Finance/smartx-agentic-suite/tree/c3be639).
 
 ## Origin
 
@@ -66,7 +66,7 @@ in, 3 out.
 
 ## On-chain proof
 
-**`hodlmm-position-exit`, live mainnet exit.**
+**`hodlmm-position-exit`, live mainnet exit** (the skill is now in the archive).
 Transaction [`be20b59464b94286cd6478483fcdf41b2eec21b2c496ed821aa004fd632e9811`](https://explorer.hiro.so/txid/0xbe20b59464b94286cd6478483fcdf41b2eec21b2c496ed821aa004fd632e9811?chain=mainnet), verified 2026-08-08.
 
 | Field | Value |
@@ -149,15 +149,15 @@ Nine skills were submitted and not merged. They were published here for the work
 
 `smart-yield-migrator`, `sbtc-proof-of-reserve`, `hodlmm-emergency-exit`, `usdcx-yield-optimizer`, `hodlmm-rebalance-arbiter`, `zbg-yield-scout`, `sbtc-capital-allocator`, `bns-agent-manager`, `hodlmm-position-exit`.
 
-Five of the nine are still in this library: `sbtc-proof-of-reserve`, `hodlmm-emergency-exit`, `hodlmm-rebalance-arbiter`, `zbg-yield-scout` and `hodlmm-position-exit`. The other four, `smart-yield-migrator`, `usdcx-yield-optimizer`, `sbtc-capital-allocator` and `bns-agent-manager`, moved to the archive on 8 December 2026.
+Of these nine not selected, four are still in this library: `sbtc-proof-of-reserve`, `hodlmm-emergency-exit`, `hodlmm-rebalance-arbiter` and `zbg-yield-scout`. The other five, `smart-yield-migrator`, `usdcx-yield-optimizer`, `sbtc-capital-allocator`, `bns-agent-manager` and `hodlmm-position-exit`, moved to the archive on 8 December 2026.
 
-Two of these carry more weight than their status suggests. `sbtc-proof-of-reserve` is load-bearing regardless of its own outcome: `hodlmm-emergency-exit` runs it, and `stacks-alpha-engine` (merged) and `hodlmm-rebalance-arbiter` carry its reserve check word for word. `hodlmm-position-exit` holds the strongest on-chain proof in the entire suite.
+One of these carries more weight than its status suggests. `sbtc-proof-of-reserve` is load-bearing regardless of its own outcome: `hodlmm-emergency-exit` runs it, and `stacks-alpha-engine` (merged) and `hodlmm-rebalance-arbiter` carry its reserve check word for word. `hodlmm-position-exit`, now in the archive, made the live mainnet exit recorded under [On-chain proof](#on-chain-proof).
 
 ## Archived
 
 Two skills were removed from the active set during the competition rather than shipped: `hodlmm-tenure-protector`, whose premise did not hold up, and `zbg-alpha-engine`, superseded by `stacks-alpha-engine`. Both were kept in this repository's `archive/` folder with an explanation, because deleting work that did not pan out makes the record less trustworthy, not more.
 
-On 8 December 2026 they moved, with that explanation, to [smartx-skills-archive](https://github.com/SmartX-Finance/smartx-skills-archive), together with the six skills this library no longer keeps. The archive is read-only and not maintained, and its README says why none of it should be used with real funds.
+On 8 December 2026 they moved, with that explanation, to [smartx-skills-archive](https://github.com/SmartX-Finance/smartx-skills-archive), together with the seven skills this library no longer keeps. The archive is read-only and not maintained, and its README says why none of it should be used with real funds.
 
 ## Verifying any of this
 
