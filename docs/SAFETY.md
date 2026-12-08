@@ -34,7 +34,7 @@ Stacks post-conditions bound what a transaction is allowed to move, and the chai
 
 The suite has real scar tissue here. Known traps documented across these skills include: the post-condition builder having no receive-side assertion, so receive-side pins must be anchored on the pool or sender principal; Granite redeem post-conditions failing on three independent axes (wrong principal, wrong asset name, wrong direction); and DLMM bin identifiers being signed on chain while the API presents them unsigned with an offset.
 
-The plans SmartX has had signed from this library are built in deny mode, so the chain refuses any movement their conditions do not name: `zest-collateral-withdraw`'s Zest withdraw and `hodlmm-move-liquidity`'s move, both signed on mainnet in September 2026 and recorded in [PROVENANCE.md](PROVENANCE.md).
+The plans SmartX has had signed from this library are built in deny mode, so the chain refuses any movement their conditions do not name. Five have been signed on mainnet, all in September 2026 and each read back from the chain as deny mode: `stacks-alpha-engine`'s HODLMM two coin deposit ([`d9f18506...a78611b3`](https://explorer.hiro.so/txid/0xd9f185062b7e204f64bce3d682edac9850fa464597939f6adf8560a1a78611b3?chain=mainnet)), its Zest deposit and its Hermetica stake ([`1572f9db...19382d02`](https://explorer.hiro.so/txid/0x1572f9db3ad95a94100ad34acde78a68ebe2011b3552e417cd7f4df819382d02?chain=mainnet)), `zest-collateral-withdraw`'s Zest withdraw, and `hodlmm-move-liquidity`'s move. The Zest deposit and withdraw and the move are recorded in [PROVENANCE.md](PROVENANCE.md).
 
 ## 5. Cooldowns and slippage floors
 
@@ -49,7 +49,7 @@ Skills that can write keep a cooldown, so a misfiring loop cannot churn a positi
 
 `hodlmm-bin-guardian` also reports a 4 hour window, read from a file nothing in this library writes, so it holds nothing back unless another tool keeps that file.
 
-Slippage floors are each skill's own. `hodlmm-move-liquidity`'s `plan` asks the pool for at least 99.5% of the shares it expects each leg to mint, and refuses a move that could claim back less than 99% of the value moved; `zest-collateral-withdraw` sets the coin it expects back as a minimum the vault itself enforces, and repeats it as a deny mode condition. `hodlmm-move-liquidity`'s `run` and `auto`, which sign for themselves, ask for at least one share per bin and attach no post-conditions, so they rest on the router's own checks.
+Slippage floors are each skill's own. `hodlmm-move-liquidity`'s `plan` asks the pool for at least 99.5% of the shares it expects each leg to mint, and refuses a move that could claim back less than 99% of the value moved; `zest-collateral-withdraw` sets the coin it expects back as a minimum the vault itself enforces, and repeats it as a deny mode condition. `hodlmm-move-liquidity`'s `run` and `auto`, which sign for themselves, sign in allow mode, ask for at least one share per bin, attach no post-conditions, and use the pool and coin contracts named by Bitflow's API, so they rest on the router's own checks and on that API answer being right.
 
 ## 6. Read-only by default, explicit approval on writes
 

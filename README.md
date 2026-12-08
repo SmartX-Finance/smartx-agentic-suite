@@ -98,8 +98,9 @@ own judgment, so a human or a wallet holder stays in the loop on anything that m
 
 **Who signs.** This repository stores no keys. One skill can still sign and broadcast a
 transaction itself, with the local wallet of whoever runs it: `hodlmm-move-liquidity`, through its
-`run` and `auto` commands. Its `plan` command returns the move unsigned instead. Read its code
-before running `run` or `auto` against your own capital.
+`run` and `auto` commands, which sign in allow mode with no post-conditions, a floor of one share per
+bin, and pool and coin contracts named by Bitflow's API. Its `plan` command returns the move unsigned
+instead, in deny mode. Read its code before running `run` or `auto` against your own capital.
 
 **The packages that unlock a wallet are not pinned.** To unlock a wallet, `run` and `auto` pass its
 recovery phrase to `@stacks/wallet-sdk`, and decrypt an older wallet file with
@@ -227,8 +228,10 @@ never signs for anyone, so SmartX calls none of its commands. Keeping a skill he
 promise: a fix to the safety of any skill in this library is published as soon as it is ready.
 The archive makes no such promise. It is not maintained, a review of all fifteen skills in
 October 2026 found problems in each of the seven, and its README names them and says plainly not
-to use them with real funds. Their history went with them, and their state in this repository
-before the split is kept at
+to use them with real funds. The same review also found things to fix in skills kept here, and
+those are being fixed in this library, starting with the move skill's manual, which now says plainly
+that its `run` and `auto` commands sign with no loss limit. Their history went with them, and their
+state in this repository before the split is kept at
 [`c3be639`](https://github.com/SmartX-Finance/smartx-agentic-suite/tree/c3be639).
 
 ## Repository layout

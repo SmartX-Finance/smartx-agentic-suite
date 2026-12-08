@@ -11,7 +11,7 @@ HODLMM Move-Liquidity & Auto-Rebalancer
 >
 > 1. **Bitflow App API snake_case → camelCase fallbacks restored**: I removed them in `d83755a` per a Day-14 review suggestion ("fail loudly on schema change"). The migration happened in early April 2026 and the skill returned empty pools + 0 positions until the fallbacks were re-added.
 > 2. **Route to `move-liquidity-multi` (220-cap) instead of `move-relative-liquidity-multi` (208-cap)**: real positions routinely carry 209-221 bins after prior rebalances. The 208 cap causes `BadFunctionArgument` at Clarity parse.
-> 3. **`min-dlp = 1n` for cross-bin rebalance**: DLP shares are bin-price-indexed, so `95% of input` rejects legitimate cross-bin conversions with router err u5001 (NO_RESULT_DATA fold cascade). Router's own value-conservation arithmetic makes `1n` safe; v2 will do price-aware `95% × (price_from/price_to) × amount`.
+> 3. **`min-dlp = 1n` for cross-bin rebalance**: DLP shares are bin-price-indexed, so `95% of input` rejects legitimate cross-bin conversions with router err u5001 (NO_RESULT_DATA fold cascade). Router's own value-conservation arithmetic makes `1n` safe; v2 will do price-aware `95% × (price_from/price_to) × amount`. *(Added later: that holds only for Bitflow's real pool, and `run` and `auto` take the pool from Bitflow's API and sign in allow mode; see the security notes below. v2 was not built; `plan` carries the floor instead.)*
 > 4. **`fee: 50000n → 250000n`**, current mempool floor as of Apr 2026; `FeeTooLow` rejections otherwise. TODO for dynamic `get_stx_fees` estimation.
 >
 > Proof the fixed version works end-to-end: redeploy tx [`0349cbb0…`](https://explorer.hiro.so/txid/0x0349cbb079e0ecaeccd4b53c77b39813ebc7db75f515735bccfa1347b1d53f11?chain=mainnet) on block 7630142 (Apr 17).
@@ -25,7 +25,7 @@ HODLMM Move-Liquidity & Auto-Rebalancer
 
 ## What it does
 
-When the active bin drifts away from your LP position, move your liquidity to bins near the current price. One atomic transaction via `move-relative-liquidity-multi`: withdraw from old bins, deposit into new bins, all in a single on-chain call.
+When the active bin drifts away from your LP position, move your liquidity to bins near the current price. One atomic transaction via `move-liquidity-multi`: withdraw from old bins, deposit into new bins, all in a single on-chain call.
 
 **How it works:** The DLMM bin invariant requires Y-only bins below active and X-only bins above. The skill respects this by assigning destinations directionally:
 - Source bins below active → spread across offsets `[-spread, 0]`
@@ -53,10 +53,10 @@ The skill evolved significantly across commits:
 | Version | Change |
 |---------|--------|
 | **Initial** | 2-transaction design: separate withdraw tx + deposit tx, sequential nonces, partial execution risk |
-| **Atomic rewrite** | Single `move-relative-liquidity-multi` call: withdraw + deposit in one on-chain tx, zero partial execution risk |
+| **Atomic rewrite** | Single `move-relative-liquidity-multi` call: withdraw + deposit in one on-chain tx, zero partial execution risk (`move-liquidity-multi` since April 2026, see the update at the top) |
 | **Auto command** | Added autonomous rebalancer loop with configurable interval, drift threshold, per-pool cooldown, and graceful shutdown |
 | **Doc alignment** | Full audit against judge checklist: AGENT.md `## Decision order` heading, `IN_RANGE` output documented, `--force`/`--spread` on `run` documented, output contract plan fields corrected, Known constraints updated for ±spread distribution |
-| **Review fixes** | DLP slippage protection (min-dlp 95%, fee caps 5%), camelCase API fallbacks removed, router version documented |
+| **Review fixes** | DLP slippage protection (min-dlp 95%, fee caps 5%), camelCase API fallbacks removed, router version documented. The first two were reversed in April 2026 (see the update at the top): `min-dlp` is 1 share per bin again and the fallbacks are back |
 
 ## On-chain proof
 
@@ -79,13 +79,13 @@ The skill evolved significantly across commits:
 | **Moves** | bin 603→601, bin 604→602, bin 605→603 |
 | **Result** | `(ok (list u845889 u845889 u1653252))`: **Success** |
 
-Both proofs use a **single `move-relative-liquidity-multi` call**: one transaction, one nonce, fully atomic.
+Both proofs use a **single `move-relative-liquidity-multi` call**: one transaction, one nonce, fully atomic. The skill has called `move-liquidity-multi` since April 2026; the redeploy in the update at the top is that call on mainnet.
 
 ## Does this integrate HODLMM?
 
 - [x] Yes: eligible for the HODLMM bonus
 
-Calls `move-relative-liquidity-multi` on the DLMM liquidity router (`SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-liquidity-router-v-1-1`). Reads pool state from Bitflow APIs. Converts API unsigned bin IDs to contract signed bin IDs using CENTER_BIN_ID offset (500).
+Calls `move-liquidity-multi` on the DLMM liquidity router (`SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-liquidity-router-v-1-1`). Reads pool state from Bitflow APIs. Converts API unsigned bin IDs to contract signed bin IDs using CENTER_BIN_ID offset (500).
 
 ## Registry compatibility checklist
 
@@ -110,7 +110,7 @@ Calls `move-relative-liquidity-multi` on the DLMM liquidity router (`SM1FKXGNZJW
 | 6 | Plan missing `spread`, `stx_balance`, `estimated_gas_stx` | Added to output contract example |
 | 7 | Known constraints said "offset 0" | Corrected to ±spread distribution |
 
-**Zero doc/code mismatches remain.**
+**Zero doc/code mismatches remained at the time (April 2026).** Later changes are in the update at the top and the security notes below.
 
 ## Review fixes (d83755a)
 
@@ -118,9 +118,9 @@ All 3 findings from BigMac + arc addressed:
 
 | # | Finding | Severity | Fix |
 |---|---------|----------|-----|
-| 1 | `min-dlp: uintCV(1n)`, no slippage protection | Blocking | `min-dlp` set to 95% of input, `max-x/y-liquidity-fee` capped at 5%. Tx reverts on-chain if violated. |
+| 1 | `min-dlp: uintCV(1n)`, no slippage protection | Blocking | `min-dlp` set to 95% of input, `max-x/y-liquidity-fee` capped at 5%. Reversed in April 2026 (see the update at the top): `min-dlp` is 1 share per bin again, so this finding is open for `run` and `auto`. |
 | 2 | Router address differs from API reference | Informational | Code comment documenting v-1-1 at SM deployer with mainnet proof references |
-| 3 | camelCase API field fallbacks mask bugs | Suggestion | Removed all camelCase fallbacks from `fetchPools`, `fetchPoolBins`, `fetchUserPositions`, and `doctor`. Snake_case only. |
+| 3 | camelCase API field fallbacks mask bugs | Suggestion | Removed all camelCase fallbacks from `fetchPools`, `fetchPoolBins`, `fetchUserPositions`, and `doctor`. Snake_case only. Reversed in April 2026 when the API moved to camelCase (see the update at the top). |
 
 ## Smoke test results
 
@@ -156,12 +156,14 @@ All 3 findings from BigMac + arc addressed:
 
 ## Security notes
 
-- **One atomic transaction** per rebalance via `move-relative-liquidity-multi`. Either all bins move or none do.
-- **Contract-level slippage protection**: each move requires ≥95% DLP shares back (`min-dlp`) and caps liquidity fees at 5% (`max-x-liquidity-fee`, `max-y-liquidity-fee`). Transaction reverts on-chain if either bound is violated.
-- **Funds stay in pool.** Liquidity moves between bins through the DLMM router. No tokens leave to external addresses.
+- **One atomic transaction** per rebalance via `move-liquidity-multi`. Either all bins move or none do.
+- **No loss limit on `run` and `auto`.** They sign in allow mode, with no post-conditions, a minimum of one share per bin (`min-dlp` 1), and the pool and coin contracts taken from Bitflow's API answer. So the only floor on what a move returns is one share per bin, and nothing in the transaction limits what leaves the wallet. The fee limits they send (`max-x-liquidity-fee`, `max-y-liquidity-fee`) are 5% of the shares moved; the pool's core contract compares them with a fee counted in coins, and charges one only on a move into the active bin, so they are not a 5% limit on value.
+- **Only `plan` carries a floor**: at least 99.5% of the shares each leg should mint, in deny mode, unsigned for the person to sign (see `plan` below).
+- **Funds stay in pool.** Liquidity moves between bins through the DLMM router. With Bitflow's real pool no coin leaves for another address, but in allow mode the transaction itself does not enforce that.
+- **Network fee: a fixed 0.25 STX** per move transaction, and `run` and `auto` refuse below 1 STX.
 - **Mainnet only.** All contract addresses are mainnet Stacks.
 - **`--confirm` required for `run`.** The `auto` command executes directly (operator opts in).
-- **postConditionMode: Allow**, DLP burn+mint in same tx can't be expressed as sender-side post-conditions. Contract-level `min-dlp` and fee caps compensate.
+- **postConditionMode: Allow** on `run` and `auto`, chosen because a move burns and mints DLP in one transaction. The core contract's own checks are all that stand in for post-conditions (see above); `plan` shows a move can be signed in deny mode.
 - **4-hour cooldown** per pool, persisted to disk.
 - **CENTER_BIN_ID (500)**: API unsigned bin IDs converted to contract signed. Verified against on-chain `NUM_OF_BINS`.
 - **Directional safety**: below-active bins only target offsets ≤ 0, above-active only ≥ 0. Matches DLMM bin invariant.
@@ -178,8 +180,8 @@ reproduces all five shares-minted figures of the agent wallet's move `0x9cbe5903
 ## Known constraints
 
 - Requires `@stacks/transactions` and `@stacks/wallet-sdk` at runtime.
-- Maximum 208 moves per transaction (contract list length limit).
+- Maximum 220 moves per transaction (the list length limit of `move-liquidity-multi`).
 - Liquidity distributed across ±spread bins (default ±5). DLMM bin invariant enforced: below-active → offsets [-spread, 0], above-active → offsets [0, +spread].
 - Bins very close to active with residual mixed tokens (tiny X in Y-only bins) may need `--force` with the default spread or a move to offset 0. This is an edge case: truly drifted positions have clean single-token bins.
-- Bitflow API fields use snake_case exclusively, no camelCase fallbacks. If the API schema changes, the skill fails loudly rather than silently using wrong fields.
+- The Bitflow App API's pool and position fields are read in both snake_case and camelCase, as restored in April 2026 (see the update at the top); the quotes API's bin fields are read in snake_case only. A field missing from both shapes falls back to a default, such as an active bin of 0, rather than failing.
 

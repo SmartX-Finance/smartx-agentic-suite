@@ -15,7 +15,7 @@ metadata:
 
 ## What it does
 
-When the active bin drifts away from your LP position, move your liquidity to the active bin. One atomic transaction via the Bitflow DLMM liquidity router's `move-relative-liquidity-multi` function: withdraw from old bins and deposit into the active bin in a single on-chain call. No intermediate state, no nonce sequencing, no partial execution risk.
+When the active bin drifts away from your LP position, move your liquidity to the bins around the active bin. One atomic transaction via the Bitflow DLMM liquidity router's `move-liquidity-multi` function: withdraw from old bins and deposit into the new ones in a single on-chain call. No intermediate state, no nonce sequencing, no partial execution risk.
 
 The active bin is where all trades flow and fees accrue. Capital in any other bin earns zero. This skill concentrates your liquidity where it earns.
 
@@ -29,11 +29,12 @@ This skill closes the loop. The `run` command moves liquidity on demand. The `au
 
 ## Safety notes
 
-- **Writes to chain.** One atomic transaction per rebalance via `move-relative-liquidity-multi`. Withdraw + deposit happen in a single on-chain call: either both succeed or neither does.
-- **Moves funds.** Liquidity is removed from old bins and placed in new bins. No tokens leave the LP's wallet: they pass through the DLMM liquidity router contract.
+- **Writes to chain.** One atomic transaction per rebalance via `move-liquidity-multi`. Withdraw + deposit happen in a single on-chain call: either both succeed or neither does.
+- **Moves funds.** Liquidity is removed from old bins and placed in new bins, through the DLMM liquidity router contract. With Bitflow's real pool no coin leaves the LP's wallet, but in allow mode the transaction itself does not enforce that.
 - **Mainnet only.** All contract addresses are mainnet Stacks.
 - **`--confirm` required for `run`.** Without it, `run` outputs a dry-run preview with full plan details. No transaction is broadcast. The `auto` command executes directly (operator opts in by starting it).
-- **postConditionMode: Allow**, HODLMM operations mint and burn DLP tokens in the same transaction, which cannot be expressed as sender-side post-conditions. Contract-level slippage protection compensates: each move requires ≥95% DLP shares back (`min-dlp`) and caps liquidity fees at 5% of the amount (`max-x-liquidity-fee`, `max-y-liquidity-fee`). If the contract violates either bound, the transaction reverts on-chain. Additional safety: `--confirm` gate, cooldown, in-range check, and gas check.
+- **No loss limit on `run` and `auto`.** They sign in allow mode, with no post-conditions, a minimum of one share per bin (`min-dlp` 1), and the pool and coin contracts taken from Bitflow's API answer. So the only floor on what a move returns is one share per bin, and nothing in the transaction limits what leaves the wallet. The fee limits they send (`max-x-liquidity-fee`, `max-y-liquidity-fee`) are 5% of the shares moved; the pool's core contract compares them with a fee counted in coins, and charges one only on a move into the active bin, so they are not a 5% limit on value. What else they check: the `--confirm` gate on `run`, the cooldown, the in-range check, and an STX balance of at least 1 STX. Each move pays a fixed network fee of 0.25 STX.
+- **Only `plan` carries a floor.** It asks for at least 99.5% of the shares each leg should mint, in deny mode, and returns the move unsigned for the person to sign in their own wallet (see `plan` below).
 - **4-hour cooldown** between moves on the same pool, enforced in code and persisted to disk.
 
 ## Commands
@@ -218,6 +219,8 @@ All commands emit JSON to stdout.
 }
 ```
 
+`estimated_gas_stx` is a fixed 0.05 the code prints, an older figure. The transaction `run --confirm` and `auto` sign pays a fixed 0.25 STX.
+
 **run: executed:**
 ```json
 {
@@ -269,5 +272,5 @@ All commands emit JSON to stdout.
 ## Known constraints
 
 - Requires `@stacks/transactions` and `@stacks/wallet-sdk` to be installed in the runtime environment.
-- Single atomic transaction via `move-relative-liquidity-multi`: either all bins move or none do. No partial execution risk.
+- Single atomic transaction via `move-liquidity-multi`: either all bins move or none do. At most 220 moves fit in one call, the router's list limit. No partial execution risk.
 - Liquidity is distributed across ±spread bins around the active bin (default ±5). The DLMM bin invariant requires bins below active to hold only Y token and bins above active to hold only X token: source bins below active map to destination offsets [-spread, 0] and source bins above active map to [0, +spread].

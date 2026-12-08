@@ -46,9 +46,10 @@ never calls them. Its order is:
 - **`auto` executes autonomously.** The operator opts in by starting the command. All other safety checks remain active.
 - **Respect the 4-hour cooldown.** Do not attempt to bypass cooldown by modifying the state file. If cooldown is active, inform the operator and provide the remaining wait time.
 - **Do not move in-range positions.** If the position is already in the active bin range, report `IN_RANGE` and take no action. Moving an in-range position wastes gas for zero benefit.
-- **Gas budget: 0.05 STX** estimated for one atomic transaction. If STX balance is below 1 STX, refuse to execute.
-- **Atomic execution.** Uses `move-relative-liquidity-multi`: withdraw from old bins and deposit into new bins in a single on-chain call. Either all bins move or none do.
-- **Contract-level slippage protection.** Each move requires ≥95% DLP shares back (`min-dlp`) and caps liquidity fees at 5% (`max-x-liquidity-fee`, `max-y-liquidity-fee`). The transaction reverts on-chain if either bound is violated.
+- **Network fee: a fixed 0.25 STX** for each move transaction. The dry-run's `estimated_gas_stx` still prints 0.05, an older figure; 0.25 STX is what the signed transaction pays. If the STX balance is below 1 STX, refuse to execute.
+- **Atomic execution.** Uses the router's `move-liquidity-multi`: withdraw from old bins and deposit into new bins in a single on-chain call. Either all bins move or none do.
+- **No loss limit on `run` and `auto`.** They sign in allow mode, with no post-conditions, a minimum of one share per bin (`min-dlp` 1), and the pool and coin contracts taken from Bitflow's API answer, so the only floor on what a move returns is one share per bin, and nothing in the transaction limits what leaves the wallet. The fee limits they send (`max-x-liquidity-fee`, `max-y-liquidity-fee`) are 5% of the shares moved; the pool's core contract compares them with a fee counted in coins, and charges one only on a move into the active bin, so they are not a 5% limit on value. Say this to the operator before asking for `--confirm`, and before starting `auto`.
+- **Only `plan` carries a floor.** It asks for at least 99.5% of the shares each leg should mint, in deny mode, as an unsigned transaction the person signs in their own wallet.
 
 ## On error
 
