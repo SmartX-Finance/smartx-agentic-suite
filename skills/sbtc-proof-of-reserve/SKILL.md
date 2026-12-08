@@ -29,7 +29,7 @@ Derives the address that holds sBTC's bitcoin from the Stacks registry's current
 
 ## Why agents need it
 
-HODLMM bins concentrate liquidity into tight price ranges. If sBTC de-pegs, LPs face rapid principal loss with no time to exit manually. This skill gives autonomous agents a real-time, trustless answer to "Is sBTC fully backed right now?" before any HODLMM deposit, rebalance, or yield action: acting as a circuit breaker that halts operations when the peg is structurally under-collateralized.
+HODLMM bins concentrate liquidity into tight price ranges. If sBTC lost its peg, trades against a pool would leave its LPs holding more of the coin that fell. This skill gives autonomous agents a real-time, trustless answer to "Is sBTC fully backed right now?" before any HODLMM deposit, rebalance, or yield action: acting as a circuit breaker that halts operations when the peg is structurally under-collateralized.
 
 ---
 
@@ -45,7 +45,7 @@ HODLMM bins concentrate liquidity into tight price ranges. If sBTC de-pegs, LPs 
 
 ## Why This Skill Exists
 
-HODLMM bins concentrate liquidity into tight price ranges. If sBTC de-pegs due to a reserve imbalance, LPs face rapid principal loss with no time to exit manually. No existing skill in the ecosystem monitors peg health as a standalone, autonomous signal.
+HODLMM bins concentrate liquidity into tight price ranges. If sBTC lost its peg through a reserve shortfall, trades against a pool would leave its LPs holding more of the coin that fell. When this skill was written, no other skill in the ecosystem monitored peg health as a standalone signal.
 
 This oracle solves that by answering one question before any HODLMM action: **"Is sBTC fully backed right now?"**
 

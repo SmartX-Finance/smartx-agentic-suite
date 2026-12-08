@@ -661,7 +661,7 @@ program
   .description("Evaluate HODLMM position and execute emergency exit if conditions met")
   .requiredOption("--wallet <address>", "STX wallet address holding the HODLMM position")
   .option("--pool-id <id>", "HODLMM pool ID", DEFAULT_POOL_ID)
-  .option("--confirm", "Required to execute actual withdrawal. Without this flag, dry-run only.", false)
+  .option("--confirm", "Include the withdrawal command for the wallet holder to sign. Without this flag, dry-run only.", false)
   .action(async (opts: { wallet: string; poolId: string; confirm: boolean }) => {
     const result = await evaluateExit({
       wallet:  opts.wallet,

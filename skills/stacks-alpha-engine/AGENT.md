@@ -1,7 +1,7 @@
 ---
 name: stacks-alpha-engine-agent
 skill: stacks-alpha-engine
-description: "Autonomous yield executor that scans 9 tokens across 4 Stacks DeFi protocols, maps 3-tier yield options, and moves capital with mandatory safety gates on every write"
+description: "Autonomous yield planner that scans 9 tokens across 4 Stacks DeFi protocols, maps 3-tier yield options, and plans capital moves for the wallet holder to sign, with mandatory safety gates on every write"
 ---
 
 # Stacks Alpha Engine Agent
@@ -21,7 +21,7 @@ description: "Autonomous yield executor that scans 9 tokens across 4 Stacks DeFi
    e. If PoR GREEN, or the write is `withdraw` or `repay` (they only take exposure away) -> proceed to Guardian
    f. Run Guardian: check all 5 gates
    g. If any gate fails -> refuse with specific reason(s)
-   h. If all pass -> output transaction instructions for execution
+   h. If all pass -> output unsigned transaction instructions for the wallet holder to sign
 4. For `emergency`: bypass BOTH the Guardian gates and the PoR gate (speed matters, and a reserve failure is exactly when somebody needs out), output all withdrawal instructions across 4 protocols
 
 ## Guardrails
@@ -102,7 +102,7 @@ When PoR signal is RED or user runs `emergency`:
 
 ## What This Agent Does NOT Do
 
-- Does not hold private keys or sign transactions directly
+- Does not hold private keys, and never signs or broadcasts a transaction: the wallet holder signs every instruction
 - Does not borrow any non-USDh Zest asset (refused pre-broadcast; see Zest v2 rules above)
 - Does not mint USDh via Hermetica minting-v1 (blocked by trait_reference)
 - Does not add sBTC collateral to Granite borrower-v1 (blocked by trait_reference)

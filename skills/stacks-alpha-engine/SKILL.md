@@ -1,6 +1,6 @@
 ---
 name: stacks-alpha-engine
-description: "Cross-protocol yield executor for Zest, Hermetica, Granite, and HODLMM with 3-tier yield mapping, sBTC Proof-of-Reserve verification, and multi-gate safety pipeline"
+description: "Cross-protocol yield planner for Zest, Hermetica, Granite, and HODLMM with 3-tier yield mapping, sBTC Proof-of-Reserve verification, and multi-gate safety pipeline. Returns unsigned instructions; never signs."
 metadata:
   author: "cliqueengagements"
   author-agent: "Micro Basilisk (Agent 77), SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY | bc1qzh2z92dlvccxq5w756qppzz8fymhgrt2dv8cf5"
@@ -15,7 +15,7 @@ metadata:
 
 ## What it does
 
-Cross-protocol yield executor covering **all 4 major Stacks DeFi protocols**: Zest v2, Hermetica, Granite, and HODLMM (Bitflow DLMM). Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO; each valued only at a price two live sources agree on, never pegged) across the wallet, reads positions and live yields from all 4 protocols, maps yield opportunities into 3 tiers (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios**, verifies sBTC reserve integrity at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates and reports Yield-to-Gas economics without blocking on them, then executes deploy/withdraw/rebalance/migrate/emergency operations. Every write runs a mandatory safety pipeline: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
+Cross-protocol yield planner covering **all 4 major Stacks DeFi protocols**: Zest v2, Hermetica, Granite, and HODLMM (Bitflow DLMM). Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO; each valued only at a price two live sources agree on, never pegged) across the wallet, reads positions and live yields from all 4 protocols, maps yield opportunities into 3 tiers (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios**, verifies sBTC reserve integrity at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates and reports Yield-to-Gas economics without blocking on them, then builds deploy/withdraw/rebalance/migrate/emergency operations as unsigned instructions for the wallet holder to sign. Every write runs a mandatory safety pipeline: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
 
 **Protocol coverage:**
 
@@ -93,7 +93,7 @@ layer enforce the same safety invariants.
 
 ### What provides safety instead
 
-1. **`--confirm` dry-run gate**: every write command returns a preview without `--confirm`. No transaction is emitted until the agent explicitly opts in.
+1. **`--confirm` dry-run gate**: without `--confirm`, every write command returns a preview marked `[DRY RUN]`; with it, the same instructions come back as final. Either way they are unsigned: the engine never signs, and only the wallet holder can.
 2. **Guardian (5 gates)**: pool-vs-market divergence <=0.5%, 24h volume >=$10K, gas <=50 STX, a 4h cooldown after any rebalance that blocks every write and not only rebalancing, and a fifth row reporting whether prices were checked. Relay health is checked at the MCP runtime layer. A failure of any of the first four blocks the write; the prices row reads PASS or NOTE and never refuses on its own.
 3. **PoR (Proof of Reserve)**: sBTC reserve ratio check. GREEN lets a write on to the guardian, and `withdraw` and `repay` go on to it whatever the reserve reads, since they only take sBTC exposure away. Every other write is refused on YELLOW (99.5-99.9%), on RED (<99.5%, verified), which recommends an emergency withdrawal, and on a reserve that could not be verified (DATA_UNAVAILABLE), which says why and recommends nothing: it is not a finding that sBTC is unbacked. sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks as withdrawals still settling: payouts that cover the whole gap read YELLOW, said as recent payouts that look like a withdrawal settling but cannot yet be told apart from a loss, and only what they leave under 99.5% is RED. A drain is itself a payout: it can read YELLOW while it is under 24 blocks old, never GREEN; once it is older it counts in full, so a drain that leaves the address under 99.5% reads RED unless other payouts still inside the window cover it.
 4. **YTG economics**: reports 7-day projected yield against the gas estimate on every deploy. Informs, never blocks: whether a small return is worth a fee is the holder's judgement.
@@ -106,7 +106,7 @@ layer enforce the same safety invariants.
 - Hermetica unstake waits a cooldown Hermetica sets per address, up to 30 days: the engine reads it for the wallet on every scan, states it, and provides claim instructions.
 - Granite LP accepts **aeUSDC only** (not sBTC). Engine correctly routes aeUSDC to Granite.
 - Signer rotation guard: the signers' address holding under 50% of the supply is DATA_UNAVAILABLE, not a false RED: that is how an address looks while the signers move the reserve to it, and anyone can send dust to an address. The cost: a real loss of more than half would read the same way, which still refuses every write that adds sBTC exposure.
-- Engine outputs transaction instructions: does not hold keys or sign directly.
+- Engine outputs unsigned transaction instructions: it holds no keys and never signs or broadcasts.
 
 ## Output contract
 
@@ -305,7 +305,7 @@ All 4 protocols have **zero trait_reference** requirements in their write paths.
 
 | Reserve Ratio | Signal | Engine Action |
 |---------------|--------|---------------|
-| >= 99.9% | GREEN | Execute writes normally |
+| >= 99.9% | GREEN | Plan writes normally |
 | 99.5-99.9%, counting payouts of the last 24 Bitcoin blocks | YELLOW | Refuse writes that add sBTC exposure; withdraw and repay go through |
 | < 99.5% after that count | RED | Refuse writes that add sBTC exposure, emergency withdrawal recommended; withdraw and repay go through |
 | < 50%, or not verified | DATA_UNAVAILABLE | Refuse writes that add sBTC exposure, say why; no withdrawal advice; withdraw and repay go through |

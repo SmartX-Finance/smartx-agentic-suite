@@ -6335,7 +6335,7 @@ program
   .option("--pool-id <id>", "HODLMM pool ID for protocol=hodlmm (default: dlmm_1). Ignored for other protocols.", "dlmm_1")
   .option("--counter-amount <value>", "Second side of a HODLMM deposit, in the counter token's smallest unit, digits only. Required to deposit both sides; without it the deposit is one sided. Never inferred from your balance. Ignored for zest, hermetica and granite, which take one asset.")
   .option("--force", "Override 0% APY refusal")
-  .option("--confirm", "Execute the transaction (without this flag, outputs a dry-run preview)")
+  .option("--confirm", "Return the unsigned instructions as final, for the wallet holder to sign (without this flag, outputs a dry-run preview)")
   .action(async (opts: Record<string, string>) => {
     const result = await runPipeline(opts.wallet, "deploy", opts);
     console.log(JSON.stringify(result, null, 2));
@@ -6347,7 +6347,7 @@ program
   .description("Withdraw from a protocol (runs full safety pipeline first)")
   .requiredOption("--wallet <address>", "Stacks wallet address (SP...)")
   .requiredOption("--protocol <name>", "Source protocol: zest, hermetica, granite, hodlmm")
-  .option("--confirm", "Execute the transaction (without this flag, outputs a dry-run preview)")
+  .option("--confirm", "Return the unsigned instructions as final, for the wallet holder to sign (without this flag, outputs a dry-run preview)")
   .action(async (opts: Record<string, string>) => {
     const result = await runPipeline(opts.wallet, "withdraw", opts);
     console.log(JSON.stringify(result, null, 2));
@@ -6359,7 +6359,7 @@ program
   .description("Withdraw out-of-range HODLMM bins and re-add centered on active bin")
   .requiredOption("--wallet <address>", "Stacks wallet address (SP...)")
   .option("--pool-id <id>", "HODLMM pool ID (default: dlmm_1)", "dlmm_1")
-  .option("--confirm", "Execute the transaction (without this flag, outputs a dry-run preview)")
+  .option("--confirm", "Return the unsigned instructions as final, for the wallet holder to sign (without this flag, outputs a dry-run preview)")
   .action(async (opts: Record<string, string>) => {
     const result = await runPipeline(opts.wallet, "rebalance", opts);
     console.log(JSON.stringify(result, null, 2));
@@ -6373,7 +6373,7 @@ program
   .requiredOption("--protocol <name>", "Protocol: zest")
   .requiredOption("--token <symbol>", "Borrow asset (Zest: usdh)")
   .requiredOption("--amount <value>", "Amount in smallest unit (µUSDh for usdh; USDh has 8 decimals)")
-  .option("--confirm", "Execute the transaction (without this flag, outputs a dry-run preview)")
+  .option("--confirm", "Return the unsigned instructions as final, for the wallet holder to sign (without this flag, outputs a dry-run preview)")
   .action(async (opts: Record<string, string>) => {
     const result = await runPipeline(opts.wallet, "borrow", opts);
     console.log(JSON.stringify(result, null, 2));
@@ -6387,7 +6387,7 @@ program
   .requiredOption("--protocol <name>", "Protocol: zest")
   .requiredOption("--token <symbol>", "Repay asset (Zest: usdh)")
   .requiredOption("--amount <value>", "Amount in smallest unit (µUSDh for usdh)")
-  .option("--confirm", "Execute the transaction (without this flag, outputs a dry-run preview)")
+  .option("--confirm", "Return the unsigned instructions as final, for the wallet holder to sign (without this flag, outputs a dry-run preview)")
   .action(async (opts: Record<string, string>) => {
     const result = await runPipeline(opts.wallet, "repay", opts);
     console.log(JSON.stringify(result, null, 2));
@@ -6403,7 +6403,7 @@ program
   .option("--token <symbol>", "Token to deploy into target (default: inferred)")
   .option("--amount <value>", "Amount in smallest unit (default: all)")
   .option("--pool-id <id>", "HODLMM pool ID when --to=hodlmm (default: dlmm_1). Ignored otherwise.", "dlmm_1")
-  .option("--confirm", "Execute the transaction (without this flag, outputs a dry-run preview)")
+  .option("--confirm", "Return the unsigned instructions as final, for the wallet holder to sign (without this flag, outputs a dry-run preview)")
   .action(async (opts: Record<string, string>) => {
     const result = await runPipeline(opts.wallet, "migrate", opts);
     console.log(JSON.stringify(result, null, 2));
@@ -6414,7 +6414,7 @@ program
   .command("emergency")
   .description("Emergency withdrawal from ALL protocols (bypasses guardian gates)")
   .requiredOption("--wallet <address>", "Stacks wallet address (SP...)")
-  .option("--confirm", "Execute the transaction (without this flag, outputs a dry-run preview)")
+  .option("--confirm", "Return the unsigned instructions as final, for the wallet holder to sign (without this flag, outputs a dry-run preview)")
   .action(async (opts: Record<string, string>) => {
     const result = await runPipeline(opts.wallet, "emergency", opts);
     console.log(JSON.stringify(result, null, 2));

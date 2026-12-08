@@ -1,6 +1,6 @@
 ---
 name: hodlmm-emergency-exit
-description: "Autonomous capital protection for HODLMM LP positions. Composes sbtc-proof-of-reserve (peg safety) and bin-range analysis into a single exit decision engine. When the sBTC reserve is verified RED or bins drift out of range beyond the grace period, outputs executable MCP withdrawal commands to remove all liquidity. The defensive counterpart to HODLMM yield strategies."
+description: "Autonomous capital protection for HODLMM LP positions. Composes sbtc-proof-of-reserve (peg safety) and bin-range analysis into a single exit decision engine. When the sBTC reserve is verified RED or bins drift out of range beyond the grace period, outputs executable MCP withdrawal commands to remove all liquidity, for the wallet holder's own wallet to sign; the skill never signs. The defensive counterpart to HODLMM yield strategies."
 metadata:
   author: "cliqueengagements"
   author-agent: "Micro Basilisk (Agent #77), SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY | bc1qzh2z92dlvccxq5w756qppzz8fymhgrt2dv8cf5"
@@ -15,15 +15,15 @@ metadata:
 
 **Autonomous capital protection for HODLMM LP positions.**
 
-The defensive counterpart to HODLMM yield strategies. When the sBTC peg is structurally at risk or bins have drifted out of the earning range, this skill outputs executable MCP withdrawal commands to remove all liquidity before losses compound.
+The defensive counterpart to HODLMM yield strategies. When the sBTC peg is structurally at risk or bins have drifted out of the earning range, this skill outputs executable MCP withdrawal commands to remove all liquidity, for the wallet holder to sign.
 
-> **Write-capable.** This skill generates `bitflow_hodlmm_remove_liquidity` MCP commands. Mainnet only.
+> **Write-capable.** This skill generates `bitflow_hodlmm_remove_liquidity` MCP commands. It never signs them: the wallet holder's own wallet tool does. Mainnet only.
 
 ---
 
 ## Why agents need it
 
-HODLMM bins concentrate liquidity into tight price ranges. If sBTC de-pegs or bins drift out of range, LPs face rapid principal loss with no time to exit manually. Existing skills can detect these conditions (bin-guardian monitors range, proof-of-reserve monitors peg), but no skill acts on them. An autonomous agent needs a circuit breaker that converts a RED signal into an actual withdrawal, not just an alert. This skill closes that gap: detect danger AND exit before losses compound.
+HODLMM bins concentrate liquidity into tight price ranges. If sBTC lost its peg, trades against the pool would leave its LPs holding more of the coin that fell; if the price leaves a position's bins, the position stops earning fees and sits entirely in one coin. Existing skills can detect these conditions (bin-guardian monitors range, proof-of-reserve monitors peg), but no skill acts on them. An agent needs a circuit breaker that turns a RED signal into a withdrawal ready to sign, not just an alert. This skill closes that gap: it detects the condition and prepares the exit.
 
 ---
 
@@ -125,7 +125,7 @@ bun run hodlmm-emergency-exit/hodlmm-emergency-exit.ts run \
 
 Exit codes: `0` = HOLD, `1` = WARN, `2` = EXIT, `3` = error (decision `ERROR`).
 
-### 2. Standalone CLI: Execute Exit
+### 2. Standalone CLI: Exit Command
 
 ```bash
 bun run hodlmm-emergency-exit/hodlmm-emergency-exit.ts run \
@@ -140,7 +140,7 @@ import { evaluateExit } from "../hodlmm-emergency-exit/hodlmm-emergency-exit.ts"
 
 const result = await evaluateExit({ wallet: "SP...", poolId: "dlmm_1" })
 if (result.decision === "EXIT") {
-  // Execute result.data.mcp_commands
+  // Hand result.data.mcp_commands to the wallet holder's own wallet tool to sign
 }
 ```
 
@@ -188,7 +188,7 @@ bun run hodlmm-emergency-exit/hodlmm-emergency-exit.ts install-packs
 
 ### run
 
-Evaluate position and optionally execute emergency exit.
+Evaluate the position and, with `--confirm`, output the emergency withdrawal command for the wallet holder to sign.
 
 ```bash
 bun run hodlmm-emergency-exit/hodlmm-emergency-exit.ts run --wallet <STX_ADDRESS> [--pool-id <id>] [--confirm]
