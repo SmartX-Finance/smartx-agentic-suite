@@ -44,7 +44,7 @@ When `--wallet` is provided:
 ## Autonomous Actions Allowed
 - Fetch public API data (Bitflow HODLMM, Bitflow ticker, Hiro): always allowed
 - Compute and output JSON recommendation: always allowed
-- Read/write cooldown state file (`~/.hodlmm-guardian-state.json`): always allowed
+- Read the cooldown state file (`~/.hodlmm-guardian-state.json`): always allowed
 
 ## Actions Requiring Human Approval
 - `add-liquidity-simple`: any transaction adding liquidity

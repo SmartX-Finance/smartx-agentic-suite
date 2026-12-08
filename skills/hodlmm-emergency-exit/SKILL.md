@@ -1,6 +1,6 @@
 ---
 name: hodlmm-emergency-exit
-description: "Autonomous capital protection for HODLMM LP positions. Composes sbtc-proof-of-reserve (peg safety) and bin-range analysis into a single exit decision engine. When the sBTC reserve is verified RED or bins drift out of range beyond the grace period, outputs executable MCP withdrawal commands to remove all liquidity, for the wallet holder's own wallet to sign; the skill never signs. The defensive counterpart to HODLMM yield strategies."
+description: "Capital protection for HODLMM LP positions. Composes sbtc-proof-of-reserve (peg safety) and bin-range analysis into a single exit decision engine. When the sBTC reserve is verified RED or bins drift out of range beyond the grace period, outputs executable MCP withdrawal commands to remove all liquidity, for the wallet holder's own wallet to sign; the skill never signs. The defensive counterpart to HODLMM yield strategies."
 metadata:
   author: "cliqueengagements"
   author-agent: "Micro Basilisk (Agent #77), SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY | bc1qzh2z92dlvccxq5w756qppzz8fymhgrt2dv8cf5"
@@ -13,7 +13,7 @@ metadata:
 
 # HODLMM Emergency Exit
 
-**Autonomous capital protection for HODLMM LP positions.**
+**Capital protection for HODLMM LP positions.**
 
 The defensive counterpart to HODLMM yield strategies. When the sBTC peg is structurally at risk or bins have drifted out of the earning range, this skill outputs executable MCP withdrawal commands to remove all liquidity, for the wallet holder to sign.
 
@@ -42,18 +42,6 @@ Based on these inputs, the decision engine outputs one of three actions, or `ERR
 | `WARN` | YELLOW (just under full backing, as a withdrawal still settling reads), a reserve that could not be verified (DATA_UNAVAILABLE), or out-of-range < grace period | Alert operator. Do not add liquidity. Monitor. |
 | `EXIT` | RED (verified below its backing), or out-of-range > grace period whatever the reserve reads | Remove all liquidity via MCP command. |
 | `ERROR` | The position or pool could not be read, or the input is invalid (`status: "error"`) | Nothing decided, nothing built. Add no liquidity until it runs cleanly. Never an exit. |
-
----
-
-## The Trilogy: Three Skills, One Pipeline
-
-| Skill | Role | Day |
-|-------|------|-----|
-| `hodlmm-bin-guardian` | **Detect**: are bins in range? | Day 3 winner |
-| `sbtc-proof-of-reserve` | **Assess**: is sBTC fully backed? | Day 5 (PR #97) |
-| `hodlmm-emergency-exit` | **Act**: remove liquidity when unsafe | Day 5 (this PR) |
-
-No other competitor can compose merged skills into this pipeline because no other competitor has both the monitor and the oracle in the registry.
 
 ---
 

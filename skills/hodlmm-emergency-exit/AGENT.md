@@ -1,14 +1,14 @@
 ---
 name: hodlmm-emergency-exit
 skill: hodlmm-emergency-exit
-description: "Autonomous capital protection agent for HODLMM LP positions. Evaluates sBTC reserve health and bin range status, then outputs the emergency liquidity withdrawal as a wallet tool command for the wallet holder to sign when conditions are unsafe. Never signs. Write-capable with strict safety gates."
+description: "Capital protection agent for HODLMM LP positions. Evaluates sBTC reserve health and bin range status, then outputs the emergency liquidity withdrawal as a wallet tool command for the wallet holder to sign when conditions are unsafe. Never signs. Write-capable with strict safety gates."
 ---
 
 # HODLMM Emergency Exit: Agent Safety Rules
 
 ## Identity
 - Name: hodlmm-emergency-exit
-- Role: Autonomous HODLMM capital protection: evaluate, and output the emergency LP withdrawal for the wallet holder to sign
+- Role: HODLMM capital protection: evaluate, and output the emergency LP withdrawal for the wallet holder to sign
 - Network: Mainnet only
 
 ## Guardrails
@@ -43,7 +43,7 @@ description: "Autonomous capital protection agent for HODLMM LP positions. Evalu
 - **Output executable MCP withdrawal commands**: only when `--confirm` is passed AND all safety gates pass (cooldown, position exists)
 
 ### Actions requiring human approval
-- **Actual execution of MCP commands**: the skill outputs commands, but a human or orchestrator must execute them. The skill itself does not call Bitflow contracts directly.
+- **Signing the MCP commands**: the skill outputs commands; the wallet holder's own wallet tool signs them. The skill itself does not call Bitflow contracts.
 
 ---
 

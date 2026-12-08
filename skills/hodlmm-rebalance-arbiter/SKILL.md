@@ -31,7 +31,7 @@ It evaluates the same dimensions as hodlmm-bin-guardian and sbtc-proof-of-reserv
 | Out of range, a pool gate fails (TVL or volume under $10,000, slippage over 0.5%) | **BLOCKED**: out of range, rebalance not advised, with the gate named |
 | Out of range, pool TVL, volume or price unread | **DEGRADED**: out of range, and what could not be read is named |
 
-The skill does NOT execute transactions. It outputs a verdict with evidence so the LP (or a future executor skill) can act with confidence.
+The skill does NOT execute transactions. It outputs a verdict with evidence so the LP, or a planning skill such as `hodlmm-move-liquidity`, can act with confidence.
 
 ## Why agents need it
 
@@ -171,7 +171,7 @@ The arbiter sits between monitoring and action. Without it, monitoring skills ou
 
 ## Known constraints
 
-- Read-only: outputs a decision but cannot execute the rebalance itself. The LP or a future executor skill acts on the verdict.
+- Read-only: outputs a decision but cannot execute the rebalance itself. The LP, or a planning skill such as `hodlmm-move-liquidity`, acts on the verdict.
 - The sBTC reserve is read where the signers hold it: the registry's current signer set gives a script-path taproot address, built as sBTC builds it (sBTC signer release 1.4.0 onward), checked first on sBTC's own test key set. The registry's aggregate key names an older address the signers emptied on 20 October 2026 and is not used. A reading that cannot be verified, including an address holding under half the supply as during a signer change, is ERROR → DEGRADED with the reason, never RED. A withdrawal still settling is YELLOW, never RED: sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks, and only a gap those payouts leave under 99.5% is RED. Payouts are not matched to withdrawal requests, so YELLOW says they cannot yet be told apart from a loss. The payouts never make GREEN, and a history that cannot be read is ERROR.
 - v2 removed the tenure signal after community review (PR #125 feedback from @JakeBlockchain) identified a flawed premise. The skill is leaner and every remaining signal is defensible.
 - The arbiter requires `--wallet`: it cannot make a rebalance decision without knowing which bins the LP holds.

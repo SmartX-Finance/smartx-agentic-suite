@@ -1,6 +1,6 @@
 # Day 9: ZBG Yield Scout
 
-> **Original PR:** https://github.com/BitflowFinance/bff-skills/pull/191 (closed, superseded by PR #213)
+> **Original PR:** https://github.com/BitflowFinance/bff-skills/pull/191 (closed, superseded by PR #213; the repository is no longer public as of 7 December 2026, see [PROVENANCE](../../docs/PROVENANCE.md))
 
 ## Skill name
 

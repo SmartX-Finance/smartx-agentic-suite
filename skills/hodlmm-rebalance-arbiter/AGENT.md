@@ -23,7 +23,7 @@ It consumes 2 signals: bin drift and sBTC peg health, and applies a priority mat
 
 ## Guardrails
 
-- **Read-only**: this skill never executes transactions, never constructs transaction payloads, never moves funds. It outputs a decision for a human or executor skill to act on.
+- **Read-only**: this skill never executes transactions, never constructs transaction payloads, never moves funds. It outputs a decision for the LP, or a planning skill such as `hodlmm-move-liquidity`, to act on.
 - **Fail-safe default**: the default state is "do nothing." Missing data, malformed responses, stale data, and timeouts all push toward WAIT or DEGRADED, never toward REBALANCE.
 - **Silence locks the gate**: you need 2 positive signals to unlock a REBALANCE decision. Any gap in data blocks action.
 - **No credential access**: uses only public API endpoints. No wallet passwords, no private keys, no API keys.

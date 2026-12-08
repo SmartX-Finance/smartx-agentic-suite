@@ -1,6 +1,6 @@
 # Day 12: Stacks Alpha Engine
 
-> **Staging (bff-skills):** [PR #213](https://github.com/BitflowFinance/bff-skills/pull/213) + resubmission [PR #485](https://github.com/BitflowFinance/bff-skills/pull/485) (both approved by @arc0btc)
+> **Staging (bff-skills):** [PR #213](https://github.com/BitflowFinance/bff-skills/pull/213) + resubmission [PR #485](https://github.com/BitflowFinance/bff-skills/pull/485) (both approved by @arc0btc; the repository is no longer public as of 7 December 2026, see [PROVENANCE](../../docs/PROVENANCE.md))
 > **Upstream (aibtcdev/skills):** [PR #339 MERGED 2026-04-21](https://github.com/aibtcdev/skills/pull/339) (by @biwasxyz) + [PR #346 open fix-up](https://github.com/aibtcdev/skills/pull/346), adds Granite redeem PC structural fix (commit [`3c12b0f`](https://github.com/aibtcdev/skills/pull/346/commits/3c12b0f)), USDh borrow/repay leveraged-yield route (commit [`07af216`](https://github.com/aibtcdev/skills/pull/346/commits/07af216)), AGENT.md sync (commit [`159f28c`](https://github.com/aibtcdev/skills/pull/346/commits/159f28c))
 > **Supersedes:** PR #196 (zbg-alpha-engine, closed, Granite aeUSDC bug)
 
@@ -19,7 +19,7 @@ stacks-alpha-engine
 
 ## What it does
 
-Cross-protocol yield planner covering all 4 major Stacks DeFi protocols: Zest v2, Hermetica, Granite, and HODLMM. Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO), maps yield opportunities into 3 tiers with YTG (Yield-to-Gas) profitability ratios, verifies the sBTC reserve at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates plus the sBTC reserve, then executes deploy/withdraw/rebalance/migrate/emergency operations.
+Cross-protocol yield planner covering all 4 major Stacks DeFi protocols: Zest v2, Hermetica, Granite, and HODLMM. Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO), maps yield opportunities into 3 tiers with YTG (Yield-to-Gas) profitability ratios, verifies the sBTC reserve at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates plus the sBTC reserve, then builds deploy/withdraw/rebalance/migrate/emergency operations as unsigned instructions for the wallet holder to sign.
 
 Every write runs: **Scout -> Reserve -> Guardian -> Executor**. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
 
@@ -156,7 +156,7 @@ bin held 12,732.136661 STX and 245.048228 USDCx, so a fee free pair was 51.95767
 
 ## History: the April 2026 PR description
 
-*The submission text as it was written (April 2026), kept as a record. Counts in it describe the skill at that time: it now scans 9 tokens and 16 HODLMM pools. Where it calls the engine an executor, it means the part that writes the instructions: the engine returns them unsigned, and the wallet holder signs them in their own wallet.*
+*The submission text as it was written (April 2026), kept as a record. Counts in it describe the skill at that time: it now scans 9 tokens and 16 HODLMM pools. Where it calls the engine an executor or says it executes, it means the part that writes the instructions: the engine returns them unsigned, and the wallet holder signs them in their own wallet.*
 
 ## Skill Name
 
@@ -276,7 +276,7 @@ metadata:
 ```yaml
 name: stacks-alpha-engine-agent     # ✓ present
 skill: stacks-alpha-engine          # ✓ string, not boolean
-description: "Autonomous yield..."  # ✓ present
+description: "Yield planner..."   # ✓ present
 ```
 
 ## Registry compatibility checklist

@@ -1,5 +1,5 @@
 # Day 5: [AIBTC Skills Comp Day 5] HODLMM Emergency Exit, autonomous capital protection
-> **Original PR:** https://github.com/BitflowFinance/bff-skills/pull/100 (closed, archived here)
+> **Original PR:** https://github.com/BitflowFinance/bff-skills/pull/100 (closed, archived here; the repository is no longer public as of 7 December 2026, see [PROVENANCE](../../docs/PROVENANCE.md))
 
 > **Since 7 December 2026 an unverified reserve is never an exit by itself.** The reserve check read an address the sBTC signers had emptied and reported RED against a fully backed sBTC, and this skill told holders to exit. Now only a reserve verified below its backing is an exit on reserve grounds; `DATA_UNAVAILABLE` is a warning not to add liquidity, said beside the range decision, and so is `YELLOW`, which is how a withdrawal still settling reads. A run that could not be evaluated is decision `ERROR`, never `EXIT`. `SKILL.md` and `AGENT.md` describe the current behaviour; the text below is the original submission's.
 

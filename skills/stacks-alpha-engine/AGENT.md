@@ -1,7 +1,7 @@
 ---
 name: stacks-alpha-engine-agent
 skill: stacks-alpha-engine
-description: "Autonomous yield planner that scans 9 tokens across 4 Stacks DeFi protocols, maps 3-tier yield options, and plans capital moves for the wallet holder to sign, with mandatory safety gates on every write"
+description: "Yield planner that scans 9 tokens across 4 Stacks DeFi protocols, maps 3-tier yield options, and plans capital moves for the wallet holder to sign, with mandatory safety gates on every write"
 ---
 
 # Stacks Alpha Engine Agent

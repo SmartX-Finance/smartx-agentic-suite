@@ -1,6 +1,6 @@
 # Day 3: feat(hodlmm-bin-guardian): add HODLMM LP range monitor skill
-> **Original PR:** https://github.com/BitflowFinance/bff-skills/pull/39 (merged)
-> **Live upstream:** https://github.com/BitflowFinance/bff-skills/tree/main/skills/hodlmm-bin-guardian
+> **Original PR:** https://github.com/BitflowFinance/bff-skills/pull/39 (merged; the repository is no longer public as of 7 December 2026, see [PROVENANCE](../../docs/PROVENANCE.md))
+> **Live upstream:** https://github.com/aibtcdev/skills/tree/main/hodlmm-bin-guardian
 
 ## Skill Name
 

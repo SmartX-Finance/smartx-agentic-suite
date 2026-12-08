@@ -108,12 +108,15 @@ pinned, and the Hermetica unstake, in allow mode as a known defect that SmartX w
 signing), and commands for a wallet tool to build into a transaction. `hodlmm-emergency-exit`
 returns one such wallet tool command for the pool it checks. The engine's `requires` field lists
 `wallet, signing`: that names what the person's own wallet tool provides, never a key the skill
-holds. A test, `tools/no-signing.test.ts`, fails if a skill's code names a known signing or
-broadcast call, imports a wallet or encryption package, mentions a private key, a recovery phrase
-or a password, or starts a program other than `bun run`. It checks names, so it is a guard rather
-than a proof.
-Earlier versions of `hodlmm-move-liquidity` also had `run` and `auto`, which signed with the local
-wallet of whoever ran them; both were removed on 8 December 2026, and section 6 of
+holds. A test, `tools/no-signing.test.ts`, reads the TypeScript and JavaScript under `skills/`
+(not shell or Python files, of which there are none, nor installed packages). It fails on a known
+call that builds, signs or broadcasts a transaction, the node's broadcast endpoint, a wallet or
+encryption package, a wallet file, any mention of a private or secret key, a mnemonic, a seed or
+recovery phrase, a password or a passphrase, an environment read other than `HIRO_API`, `HOME`
+and `EMERGENCY_EXIT_TEST_HOME`, or a program started any way other than `bun run` on a script
+named in a variable, whose value it does not check. It checks names, so it is a guard rather than
+a proof. Earlier versions of `hodlmm-move-liquidity` also had `run` and `auto`, which signed with
+the local wallet of whoever ran them; both were removed on 8 December 2026, and section 6 of
 [docs/SAFETY.md](docs/SAFETY.md) says what each skill does.
 
 ## Running a skill

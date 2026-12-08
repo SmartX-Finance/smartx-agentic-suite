@@ -54,11 +54,13 @@ while IFS= read -r file; do
 # A dependency's own tests are not ours to run or to fail on. Nothing installs
 # into `skills/` today, and `bun test` would happily run them if anything did.
 #
-# tools/ holds one test of its own, tools/no-signing.test.ts. It reads the skills' code
-# and fails on a known signing or broadcast call, a wallet or encryption package, a
-# mention of a private key, recovery phrase or password, or a program other than
-# `bun run` started from a skill. It checks names, so it is a guard rather than a
-# proof. It sits outside skills/ so its own list of forbidden patterns is not a hit.
+# tools/ holds one test of its own, tools/no-signing.test.ts. It reads the skills'
+# TypeScript and JavaScript and fails on known signing, broadcast, key, wallet and
+# password names, environment reads outside a short allowed list, and programs
+# started other than by `bun run` on a script named in a variable. Its header lists
+# exactly what it checks and what it does not read. It checks names, so it is a
+# guard rather than a proof. It sits outside skills/ so its own list of forbidden
+# patterns is not a hit.
 done < <(find skills tools -not -path '*/node_modules/*' -name '*.test.ts' | sort)
 
 printf '\n%d file(s) passed' "$pass"
