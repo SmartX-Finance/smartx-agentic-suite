@@ -1,47 +1,51 @@
 ---
 name: hodlmm-move-liquidity
-description: "HODLMM Move-Liquidity & Auto-Rebalancer: withdraw from drifted bins, re-deposit around the current active bin. Includes autonomous monitoring loop."
+description: "Plans the move of an out of range HODLMM position back beside the price as one unsigned deny mode transaction the wallet's owner signs. Never signs."
 metadata:
   author: "cliqueengagements"
   author-agent: "Micro Basilisk (Agent 77), SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY | bc1qzh2z92dlvccxq5w756qppzz8fymhgrt2dv8cf5"
   user-invocable: "false"
-  arguments: "doctor | scan | plan | run | auto | install-packs"
+  arguments: "doctor | scan | plan | install-packs"
   entry: "hodlmm-move-liquidity/hodlmm-move-liquidity.ts"
-  requires: "wallet, signing"
-  tags: "defi, write, mainnet-only, requires-funds"
+  requires: ""
+  tags: "defi, write, mainnet-only"
 ---
 
-# HODLMM Move-Liquidity & Auto-Rebalancer
+# HODLMM Move-Liquidity
 
 ## What it does
 
-When the active bin drifts away from your LP position, move your liquidity to the bins around the active bin. One atomic transaction via the Bitflow DLMM liquidity router's `move-liquidity-multi` function: withdraw from old bins and deposit into the new ones in a single on-chain call. No intermediate state, no nonce sequencing, no partial execution risk.
-
-The active bin is where all trades flow and fees accrue. Capital in any other bin earns zero. This skill concentrates your liquidity where it earns.
-
-The `auto` command runs as an autonomous rebalancer: it monitors all pools on a configurable interval and automatically moves liquidity when drift exceeds a threshold. No manual intervention required. Set it, and the agent keeps your capital in the bins around the active bin around the clock.
+When the price leaves a HODLMM position behind, the liquidity in it stops earning: fees are paid only in the bin the
+price sits in. `scan` finds the positions the price has left. `plan` sizes a move of a whole position back into the five
+bins beside the price, from the pool contract on chain, and returns it as one unsigned transaction on the Bitflow DLMM
+liquidity router's `move-liquidity-multi`, in deny mode. The person checks it and signs it in their own wallet. The
+skill never signs, never broadcasts, and never asks for a key, a recovery phrase or a wallet password.
 
 ## Why agents need it
 
-Every HODLMM read skill in the competition hits the same wall. They detect drift, score risk, recommend action, then stop. Capital sits in dead bins earning nothing while the active bin moves on without it.
-
-This skill closes the loop. The `run` command moves liquidity on demand. The `auto` command makes it autonomous: an agent running this skill keeps its capital productive without human intervention, 24/7.
+A read skill can say a position is out of range and stop there. This one also writes the fix, as a transaction the
+wallet's owner can read before signing: which bins the shares leave, which bins they land in, and the least each leg
+must mint, so the chain refuses anything else.
 
 ## Safety notes
 
-- **Writes to chain.** One atomic transaction per rebalance via `move-liquidity-multi`. Withdraw + deposit happen in a single on-chain call: either both succeed or neither does.
-- **Moves funds.** Liquidity is removed from old bins and placed in new bins, through the DLMM liquidity router contract. With Bitflow's real pool no coin leaves the LP's wallet, but in allow mode the transaction itself does not enforce that.
+- **Signs nothing.** `plan` prints an unsigned transaction. Whoever holds the wallet decides whether to sign it.
+- **Deny mode.** The transaction lets the wallet send exactly the pool shares moved and nothing else. No coin leaves
+  the wallet: the move happens inside the pool.
+- **A floor on every leg.** Each leg asks for at least 99.5% of the shares the core contract is expected to mint, and
+  a leg that could claim back less than 99% of the value it moves is refused before anything is printed.
+- **Never into the active bin**, the only bin where the pool charges a liquidity fee, so both fee limits are 0.
 - **Mainnet only.** All contract addresses are mainnet Stacks.
-- **`--confirm` required for `run`.** Without it, `run` outputs a dry-run preview with full plan details. No transaction is broadcast. The `auto` command executes directly (operator opts in by starting it).
-- **No loss limit on `run` and `auto`.** They sign in allow mode, with no post-conditions, a minimum of one share per bin (`min-dlp` 1), and the pool and coin contracts taken from Bitflow's API answer. So the only floor on what a move returns is one share per bin, and nothing in the transaction limits what leaves the wallet. The fee limits they send (`max-x-liquidity-fee`, `max-y-liquidity-fee`) are 5% of the shares moved; the pool's core contract compares them with a fee counted in coins, and charges one only on a move into the active bin, so they are not a 5% limit on value. What else they check: the `--confirm` gate on `run`, the cooldown, the in-range check, and an STX balance of at least 1 STX. Each move pays a fixed network fee of 0.25 STX.
-- **Only `plan` carries a floor.** It asks for at least 99.5% of the shares each leg should mint, in deny mode, and returns the move unsigned for the person to sign in their own wallet (see `plan` below).
-- **4-hour cooldown** between moves on the same pool, enforced in code and persisted to disk.
+- **Earlier versions could sign.** Until 8 December 2026 this skill also had `run` and `auto`, which signed and
+  broadcast the move themselves with the local wallet of whoever ran them, in allow mode with a floor of one share
+  per bin. Both commands were removed that day; the April 2026 mainnet proofs in the README were signed that way.
 
 ## Commands
 
 ### doctor
 
-Check API access, wallet readiness, and dependency availability.
+Checks that Bitflow's and Hiro's APIs answer and that `@stacks/transactions` loads. With `--wallet`, it also reads that
+address's STX balance. It takes an address only, nothing secret.
 
 ```bash
 bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts doctor --wallet SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY
@@ -55,55 +59,12 @@ Read-only scan of all HODLMM pools. Shows each position's in-range status, bin r
 bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts scan --wallet SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY
 ```
 
-### run
-
-Assess a specific pool and generate a move plan. Dry-run by default.
-
-```bash
-# Preview (no on-chain action)
-bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts run --wallet <addr> --pool dlmm_1
-
-# Execute
-bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts run --wallet <addr> --pool dlmm_1 --confirm --password <pass>
-
-# Custom spread (default: ±5 bins around active)
-bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts run --wallet <addr> --pool dlmm_1 --spread 3 --confirm --password <pass>
-
-# Force recenter an in-range position
-bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts run --wallet <addr> --pool dlmm_1 --force --confirm --password <pass>
-```
-
-Options:
-- `--spread <n>`: bin spread ±N around active bin (default: 5, max: 10)
-- `--force`: force rebalance even if position is in range (recenter around active bin)
-
-### auto
-
-Autonomous rebalancer. Monitors all pools on a loop, auto-moves liquidity when drift exceeds threshold.
-
-```bash
-# Start auto-rebalancer (checks every 15 minutes, moves when drift ≥ 3 bins)
-bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts auto --wallet <addr> --password <pass>
-
-# Custom interval and threshold
-bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts auto --wallet <addr> --password <pass> --interval 30 --drift-threshold 5
-
-# Single cycle (no loop)
-bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts auto --wallet <addr> --password <pass> --once
-```
-
-Options:
-- `--interval <minutes>`: check interval (default: 15, minimum: 5)
-- `--drift-threshold <bins>`: minimum drift to trigger move (default: 3)
-- `--spread <n>`: bin spread ±N around active bin (default: 5, max: 10)
-- `--max-moves <n>`: max moves per cycle, 0 = unlimited (default: 0)
-- `--once`: run one cycle then exit
-
 ### plan
 
 Sizes a move of the WHOLE position in one pool back beside the current price, from the pool contract, and prints it
 as an unsigned transaction for the wallet holder to sign. Never signs or broadcasts. Added 17 September 2026 for
-SmartX (`move-plan.ts`).
+SmartX (`move-plan.ts`). The pool contract is found by its id in Bitflow's pool list; its coins, its core contract
+and every amount are then read from the chain.
 
 ```bash
 bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts plan --wallet <STX_ADDRESS> --pool-id dlmm_3
@@ -177,102 +138,49 @@ All commands emit JSON to stdout.
 }
 ```
 
-**run: in range (no action):**
+**plan: success** (trimmed; the shape of the move signed on 17 September 2026):
 ```json
 {
   "status": "success",
-  "action": "run",
+  "action": "plan",
   "data": {
-    "decision": "IN_RANGE",
-    "reason": "Position is already in the active range, earning fees. No move needed. Use --force to recenter.",
-    "health": { "..." : "..." }
+    "wallet": "SP...",
+    "pool_id": "dlmm_3",
+    "pool_contract": "SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-pool-stx-usdcx-v-1-bps-10",
+    "active_bin": 405,
+    "side": "above",
+    "from_bins": [499],
+    "to_bins": [406, 407, 408, 409, 410],
+    "shares_moved": "109381108",
+    "legs": [
+      { "from": 499, "to": 406, "amount": "...", "expected_dlp": "...", "min_dlp": "..." }
+    ],
+    "sized_from": "pool contract (get-pool-for-add, get-user-bins, get-balance, get-bin-balances) and dlmm-core get-bin-price",
+    "safety": { "post_condition_mode": "deny", "note": "..." },
+    "instructions": [
+      {
+        "tool": "call_contract",
+        "description": "Move your whole position in dlmm-pool-stx-usdcx-v-1-bps-10 back beside the current price: bins 406 to 410",
+        "params": { "functionName": "move-liquidity-multi", "postConditionMode": "deny", "...": "..." }
+      }
+    ]
   },
   "error": null
 }
 ```
 
-**run: dry-run:**
+**plan: blocked:**
 ```json
-{
-  "status": "success",
-  "action": "run",
-  "data": {
-    "decision": "MOVE_NEEDED",
-    "mode": "dry-run",
-    "reason": "Position drifted 8 bins from active. Add --confirm --password <pass> to execute.",
-    "health": { "..." : "..." },
-    "plan": {
-      "pool_id": "dlmm_1",
-      "pair": "sBTC/USDCx",
-      "active_bin": 510,
-      "atomic": true,
-      "spread": 5,
-      "old_range": { "min": 500, "max": 504, "bins": 5 },
-      "new_range": { "min": 505, "max": 515, "bins": 11 },
-      "moves": [
-        { "from": 500, "to_offset": -5, "to_bin": 505, "dlp": "196000" },
-        { "from": 501, "to_offset": -4, "to_bin": 506, "dlp": "196000" }
-      ],
-      "stx_balance": 12.5,
-      "estimated_gas_stx": 0.05
-    }
-  },
-  "error": null
-}
+{ "status": "blocked", "action": "plan", "data": { "code": "NO_POSITION", "next": "Read the wallet's positions first." }, "error": "This wallet holds no shares in this pool." }
 ```
 
-`estimated_gas_stx` is a fixed 0.05 the code prints, an older figure. The transaction `run --confirm` and `auto` sign pays a fixed 0.25 STX.
-
-**run: executed:**
+**Error** (a read failed; not a verdict on the position):
 ```json
-{
-  "status": "success",
-  "action": "run",
-  "data": {
-    "decision": "EXECUTED",
-    "health": { "..." : "..." },
-    "plan": { "..." : "..." },
-    "transaction": {
-      "txid": "0xabc...",
-      "explorer": "https://explorer.hiro.so/txid/0xabc...?chain=mainnet"
-    }
-  },
-  "error": null
-}
-```
-
-**auto: cycle report:**
-```json
-{
-  "status": "success",
-  "action": "auto",
-  "data": {
-    "mode": "loop",
-    "interval_minutes": 15,
-    "drift_threshold": 3,
-    "spread": 5,
-    "cycle": 1,
-    "moves": 1,
-    "skipped": 0,
-    "errors": 0,
-    "next_check": "2026-04-08T12:30:00.000Z"
-  },
-  "error": null
-}
-```
-
-**Error:**
-```json
-{ "status": "error", "action": "run", "data": null, "error": "descriptive message" }
-```
-
-**Blocked:**
-```json
-{ "status": "blocked", "action": "run", "data": { "cooldown_minutes": 42 }, "error": "Cooldown active, 42 minutes remaining" }
+{ "status": "error", "action": "plan", "data": null, "error": "descriptive message" }
 ```
 
 ## Known constraints
 
-- Requires `@stacks/transactions` and `@stacks/wallet-sdk` to be installed in the runtime environment.
-- Single atomic transaction via `move-liquidity-multi`: either all bins move or none do. At most 220 moves fit in one call, the router's list limit. No partial execution risk.
-- Liquidity is distributed across ±spread bins around the active bin (default ±5). The DLMM bin invariant requires bins below active to hold only Y token and bins above active to hold only X token: source bins below active map to destination offsets [-spread, 0] and source bins above active map to [0, +spread].
+- Requires `@stacks/transactions` and `commander` at runtime. No wallet package.
+- One position, one pool, one transaction: every share of every bin moves, or nothing does. At most 10 held bins.
+- A position that straddles the price, or holds the active bin, is in range and is not moved.

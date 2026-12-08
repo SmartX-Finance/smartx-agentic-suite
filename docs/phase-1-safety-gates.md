@@ -111,8 +111,9 @@ the same input for a different reason.
 
 ## Still open, and deliberately not fixed here
 
-- **Hermetica `unstake` is still allow mode, and SmartX cannot sign it.** A burn IS
-  attributed to a sender, so deny is achievable. Known defect, not design.
+- **Hermetica `unstake` is built in allow mode, so SmartX refuses to put it up for
+  signing.** A burn IS attributed to a sender, so deny is achievable. Known defect, not
+  design.
 - **A residual gap in the uncovered-pools warning**: it appears only when no pool
   was measured, so a report measuring `dlmm_4` says nothing about other HODLMM
   options listed as deployable. The row does name the pool it measured, so item 1
@@ -130,8 +131,8 @@ whose money is whose. Each is recorded rather than fixed here.
    forcing it needs the module's network call to fail. The effect is a worse REASON
    on a dead endpoint, "not in the pools returned" rather than "the endpoint did not
    answer". Both still block. A missing test over correct code.
-2. **Hermetica `unstake` is still allow mode and SmartX cannot sign it.** Pre-dates
-   this phase. A missing capability, not a false statement. Belongs with Phase 8.
+2. **Hermetica `unstake` is built in allow mode, so SmartX refuses to put it up for
+   signing.** Pre-dates this phase. A missing capability, not a false statement. Belongs with Phase 8.
 3. **The uncovered-pools warning appears only when no pool was measured**, so a
    report measuring `dlmm_4` says nothing about other options listed as deployable.
    The row names the pool it measured, so the table is silent about the others

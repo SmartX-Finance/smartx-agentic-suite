@@ -1,24 +1,25 @@
 #!/usr/bin/env bun
 /**
- * hodlmm-move-liquidity: Move idle HODLMM liquidity back into earning range.
+ * hodlmm-move-liquidity: plan the move of idle HODLMM liquidity back into earning range.
  *
- * When the active bin drifts away from your LP position, this skill moves
- * liquidity from old bins to bins centered on the current active bin.
- * One atomic transaction via move-liquidity-multi.
+ * When the active bin drifts away from a position, `plan` sizes a move of the whole
+ * position into the bins beside the price and prints it as ONE unsigned transaction
+ * (`move-liquidity-multi`, deny mode) for the wallet holder to check and sign in their
+ * own wallet. This file never signs, never broadcasts, and holds no key or other wallet
+ * secret.
  *
  * Commands:
- *   doctor: check APIs, wallet, pool access
+ *   doctor: check the APIs, and an address's STX balance when one is given
  *   scan: show positions and in-range status across pools
- *   run: assess + execute rebalance (dry-run unless --confirm)
- *   auto: autonomous rebalancer loop: monitor + auto-execute on drift
+ *   plan: the unsigned move (move-plan.ts)
  *   install-packs, no-op
+ *
+ * Earlier versions also had `run` and `auto`, which signed and broadcast the move with the
+ * local wallet of whoever ran them. Both were removed on 8 December 2026.
  */
 
 import { Command } from "commander";
 import { MoveBlocked, moveInstruction, planMove, type ReadOnly } from "./move-plan.ts";
-import * as fs from "fs";
-import * as path from "path";
-import * as os from "os";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -26,22 +27,7 @@ const BITFLOW_QUOTES = "https://bff.bitflowapis.finance/api/quotes/v1";
 const BITFLOW_APP = "https://bff.bitflowapis.finance/api/app/v1";
 // `HIRO_API` wins when set, so a runner that points skills at a keyed proxy spends that budget.
 const HIRO_API = process.env.HIRO_API || "https://api.mainnet.hiro.so";
-const EXPLORER = "https://explorer.hiro.so/txid";
-
-// Router v-1-1 at the SM deployer: this is the current mainnet DLMM liquidity router.
-// The Bitflow API reference documents v-0-1 at a different address (SP3ESW…), which is
-// the older deployment. Our mainnet proofs (0b4a9c7c…, 85ffba93…) succeeded against v-1-1.
-const ROUTER_ADDR = "SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD";
-const ROUTER_NAME = "dlmm-liquidity-router-v-1-1";
-
-const COOLDOWN_MS = 4 * 60 * 60 * 1000; // 4 hours
-const BIN_SPREAD = 5; // ±5 bins around active bin = up to 11 bins
 const FETCH_TIMEOUT = 30_000;
-const CENTER_BIN_ID = 500; // NUM_OF_BINS(1001) / 2: convert API unsigned bin IDs to contract signed IDs
-
-const STATE_FILE = path.join(os.homedir(), ".hodlmm-move-liquidity-state.json");
-const WALLETS_FILE = path.join(os.homedir(), ".aibtc", "wallets.json");
-const WALLETS_DIR = path.join(os.homedir(), ".aibtc", "wallets");
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -88,10 +74,6 @@ interface PositionHealth {
   total_dlp: string;
 }
 
-interface CooldownState {
-  [poolId: string]: { last_move_at: string };
-}
-
 // ─── Output helper ────────────────────────────────────────────────────────────
 
 function out(status: string, action: string, data: unknown, error: string | null = null): void {
@@ -114,60 +96,6 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   } finally {
     clearTimeout(timer);
   }
-}
-
-// ─── Wallet ───────────────────────────────────────────────────────────────────
-
-async function getWalletKeys(password: string): Promise<{ stxPrivateKey: string; stxAddress: string }> {
-  if (process.env.STACKS_PRIVATE_KEY) {
-    const { getAddressFromPrivateKey, TransactionVersion } =
-      await import("@stacks/transactions" as string);
-    const key = process.env.STACKS_PRIVATE_KEY;
-    const address = getAddressFromPrivateKey(key, TransactionVersion.Mainnet);
-    return { stxPrivateKey: key, stxAddress: address };
-  }
-
-  const { generateWallet, deriveAccount, getStxAddress } =
-    await import("@stacks/wallet-sdk" as string);
-
-  if (fs.existsSync(WALLETS_FILE)) {
-    const walletsJson = JSON.parse(fs.readFileSync(WALLETS_FILE, "utf-8"));
-    const activeWallet = (walletsJson.wallets ?? [])[0];
-    if (activeWallet?.id) {
-      const keystorePath = path.join(WALLETS_DIR, activeWallet.id, "keystore.json");
-      if (fs.existsSync(keystorePath)) {
-        const keystore = JSON.parse(fs.readFileSync(keystorePath, "utf-8"));
-        const enc = keystore.encrypted;
-        if (enc?.ciphertext) {
-          const { scryptSync, createDecipheriv } = await import("crypto");
-          const salt = Buffer.from(enc.salt, "base64");
-          const iv = Buffer.from(enc.iv, "base64");
-          const authTag = Buffer.from(enc.authTag, "base64");
-          const ciphertext = Buffer.from(enc.ciphertext, "base64");
-          const key = scryptSync(password, salt, enc.scryptParams?.keyLen ?? 32, {
-            N: enc.scryptParams?.N ?? 16384,
-            r: enc.scryptParams?.r ?? 8,
-            p: enc.scryptParams?.p ?? 1,
-          });
-          const decipher = createDecipheriv("aes-256-gcm", key, iv);
-          decipher.setAuthTag(authTag);
-          const mnemonic = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf-8").trim();
-          const wallet = await generateWallet({ secretKey: mnemonic, password: "" });
-          const account = wallet.accounts[0] ?? deriveAccount(wallet, 0);
-          return { stxPrivateKey: account.stxPrivateKey, stxAddress: getStxAddress(account) };
-        }
-        const legacyEnc = keystore.encryptedMnemonic ?? keystore.encrypted_mnemonic;
-        if (legacyEnc) {
-          const { decryptMnemonic } = await import("@stacks/encryption" as string);
-          const mnemonic = await decryptMnemonic(legacyEnc, password);
-          const wallet = await generateWallet({ secretKey: mnemonic, password: "" });
-          const account = wallet.accounts[0] ?? deriveAccount(wallet, 0);
-          return { stxPrivateKey: account.stxPrivateKey, stxAddress: getStxAddress(account) };
-        }
-      }
-    }
-  }
-  throw new Error("No wallet found. Run: npx @aibtc/mcp-server@latest --install");
 }
 
 // ─── Bitflow API reads ────────────────────────────────────────────────────────
@@ -239,17 +167,6 @@ async function fetchStxBalance(wallet: string): Promise<number> {
   return Number(BigInt(data?.balance ?? "0")) / 1e6;
 }
 
-async function fetchNonce(wallet: string): Promise<bigint> {
-  const data = await fetchJson<Record<string, unknown>>(
-    `${HIRO_API}/extended/v1/address/${wallet}/nonces`
-  );
-  const nextNonce = data.possible_next_nonce;
-  if (nextNonce !== undefined && nextNonce !== null) return BigInt(Number(nextNonce));
-  const lastExec = data.last_executed_tx_nonce;
-  if (lastExec !== undefined && lastExec !== null) return BigInt(Number(lastExec) + 1);
-  return 0n;
-}
-
 // ─── Position assessment ──────────────────────────────────────────────────────
 
 function assessPosition(pool: PoolMeta, userBins: UserBin[], activeBin: number, poolBins?: BinData[]): PositionHealth {
@@ -302,180 +219,17 @@ function assessPosition(pool: PoolMeta, userBins: UserBin[], activeBin: number, 
   };
 }
 
-// ─── Build move plan ──────────────────────────────────────────────────────────
-
-interface MoveEntry {
-  fromBinId: number;
-  activeBinOffset: number;
-  amount: string;
-}
-
-function buildMovePositions(userBins: UserBin[], activeBin: number, spread: number): MoveEntry[] {
-  // DLMM bin invariant enforced by the contract:
-  //   - Bins below active hold only Y → destinations must be offset ≤ 0
-  //   - Bins above active hold only X → destinations must be offset ≥ 0
-  //   - Active bin holds both → skip (already there)
-  //
-  // For truly drifted positions (the primary use case), source bins are cleanly
-  // single-token. We spread them across ±spread bins respecting directionality.
-
-  const belowBins = userBins.filter((b) => b.bin_id < activeBin);
-  const aboveBins = userBins.filter((b) => b.bin_id > activeBin);
-
-  // Build destination offset pools
-  const belowOffsets: number[] = []; // [-spread, 0] for Y-holding bins
-  for (let i = -spread; i <= 0; i++) belowOffsets.push(i);
-  const aboveOffsets: number[] = []; // [0, +spread] for X-holding bins
-  for (let i = 0; i <= spread; i++) aboveOffsets.push(i);
-
-  const moves: MoveEntry[] = [];
-
-  // Distribute below-active bins across [-spread, 0]
-  for (let i = 0; i < belowBins.length; i++) {
-    const src = belowBins[i];
-    const offset = belowOffsets[i % belowOffsets.length];
-    const destBin = activeBin + offset;
-    if (src.bin_id === destBin) continue; // no-op
-
-    moves.push({
-      fromBinId: src.bin_id - CENTER_BIN_ID,
-      activeBinOffset: offset,
-      amount: src.liquidity,
-    });
-  }
-
-  // Distribute above-active bins across [0, +spread]
-  for (let i = 0; i < aboveBins.length; i++) {
-    const src = aboveBins[i];
-    const offset = aboveOffsets[i % aboveOffsets.length];
-    const destBin = activeBin + offset;
-    if (src.bin_id === destBin) continue; // no-op
-
-    moves.push({
-      fromBinId: src.bin_id - CENTER_BIN_ID,
-      activeBinOffset: offset,
-      amount: src.liquidity,
-    });
-  }
-
-  return moves;
-}
-
-// ─── On-chain execution ───────────────────────────────────────────────────────
-
-async function executeMove(
-  privateKey: string,
-  pool: PoolMeta,
-  moves: MoveEntry[],
-  nonce: bigint,
-  activeBin: number
-): Promise<string> {
-  const {
-    makeContractCall, broadcastTransaction,
-    listCV, tupleCV, intCV, uintCV, contractPrincipalCV,
-    PostConditionMode, AnchorMode,
-  } = await import("@stacks/transactions" as string);
-  const { STACKS_MAINNET } = await import("@stacks/network" as string);
-
-  const [poolAddr, poolName] = pool.pool_contract.split(".");
-  const [xAddr, xName] = pool.token_x.split(".");
-  const [yAddr, yName] = pool.token_y.split(".");
-
-  // Route to move-liquidity-multi (absolute to-bin-id, list length 220) instead of
-  // move-relative-liquidity-multi (relative offset, list length 208). Our positions
-  // routinely carry 209-221 bins after prior rebalances; the relative variant's
-  // 208-cap overflows Clarity parse → BadFunctionArgument. The non-relative variant
-  // fits our size exactly and takes absolute signed bin IDs (bin - CENTER_BIN_ID).
-  const activeSigned = activeBin - CENTER_BIN_ID;
-  const moveList = moves.map((m) => {
-    const amt = BigInt(m.amount);
-    // min-dlp=1n: the Clarity router enforces value conservation on-chain via
-    // the dlmm-core fold (contract-call? into pool-trait for withdraw + deposit).
-    // This is NOT a placeholder: cross-bin moves legitimately produce fewer
-    // destination shares because DLP is bin-price-indexed (bin 460 → bin 622 at
-    // very different prices conserves token value, not share count). Setting
-    // min-dlp high enough to block that conservation would reject every legitimate
-    // cross-bin rebalance. Proof: redeploy tx 0349cbb0... succeeded on mainnet
-    // (block 7630142) with (ok (list u257199 ...)): the router arithmetic did
-    // the value-conservation work regardless of min-dlp=1n.
-    // Follow-up (v2): price-aware min-dlp = 95% × (price_from / price_to) × amount
-    // to keep per-bin slippage protection while surviving cross-bin conversions.
-    // (Added later: v2 was not built, and this is NOT a loss limit for `run` and
-    // `auto`. They sign in allow mode with no post-conditions, so nothing in the
-    // transaction bounds what comes back; see the README's security notes. Only
-    // `plan` carries a floor, 99.5% in deny mode.)
-    const minDlp = 1n;
-    const maxFee = amt * 5n / 100n;
-    return tupleCV({
-      amount: uintCV(amt),
-      "from-bin-id": intCV(m.fromBinId),
-      "max-x-liquidity-fee": uintCV(maxFee),
-      "max-y-liquidity-fee": uintCV(maxFee),
-      "min-dlp": uintCV(minDlp),
-      "pool-trait": contractPrincipalCV(poolAddr, poolName),
-      "to-bin-id": intCV(activeSigned + m.activeBinOffset),
-      "x-token-trait": contractPrincipalCV(xAddr, xName),
-      "y-token-trait": contractPrincipalCV(yAddr, yName),
-    });
-  });
-
-  const tx = await makeContractCall({
-    contractAddress: ROUTER_ADDR,
-    contractName: ROUTER_NAME,
-    functionName: "move-liquidity-multi",
-    functionArgs: [listCV(moveList)],
-    senderKey: privateKey,
-    network: STACKS_MAINNET,
-    postConditions: [],
-    // DLP burn+mint in same tx cannot be expressed as sender-side post-conditions
-    postConditionMode: PostConditionMode.Allow,
-    anchorMode: AnchorMode.Any,
-    nonce,
-    // TODO: replace with get_stx_fees dynamic estimation. 250000n is the current
-    // mempool floor as of Apr 2026 (Bitflow/Hiro team confirmed same floor in
-    // their hiro-400 work); will need bumps as the floor climbs.
-    fee: 250000n,
-  });
-
-  const result = await broadcastTransaction({ transaction: tx, network: STACKS_MAINNET });
-  if ("error" in result && result.error) {
-    throw new Error(`Move broadcast failed: ${result.error}, ${(result as Record<string, string>).reason ?? ""}`);
-  }
-  return result.txid as string;
-}
-
-// ─── State ────────────────────────────────────────────────────────────────────
-
-function loadState(): CooldownState {
-  try {
-    return JSON.parse(fs.readFileSync(STATE_FILE, "utf-8")) as CooldownState;
-  } catch {
-    return {};
-  }
-}
-
-function saveState(state: CooldownState): void {
-  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
-}
-
-function cooldownRemaining(state: CooldownState, poolId: string): number {
-  const entry = state[poolId];
-  if (!entry) return 0;
-  const elapsed = Date.now() - new Date(entry.last_move_at).getTime();
-  return Math.max(0, COOLDOWN_MS - elapsed);
-}
-
 // ─── CLI ──────────────────────────────────────────────────────────────────────
 
 const program = new Command();
-program.name("hodlmm-move-liquidity").description("HODLMM Move-Liquidity & Auto-Rebalancer");
+program.name("hodlmm-move-liquidity").description("HODLMM Move-Liquidity: scan positions and plan an unsigned move");
 
 // ── doctor ────────────────────────────────────────────────────────────────────
 
 program
   .command("doctor")
-  .description("Check API access, wallet, and pool readiness")
-  .option("--wallet <address>", "STX address to check")
+  .description("Check API access, and an address's STX balance when --wallet is given")
+  .option("--wallet <address>", "STX address whose balance to read (an address, nothing secret)")
   .action(async (opts) => {
     const checks: Record<string, { ok: boolean; detail: string }> = {};
 
@@ -614,350 +368,6 @@ program
       }
       out("error", "plan", null, (e as Error).message);
     }
-  });
-
-// ── run ───────────────────────────────────────────────────────────────────────
-
-program
-  .command("run")
-  .description("Move liquidity back to active range (dry-run unless --confirm)")
-  .requiredOption("--wallet <address>", "STX address")
-  .requiredOption("--pool <id>", "Pool ID (e.g. dlmm_1)")
-  .option("--confirm", "Execute on-chain (without this flag: preview only)")
-  .option("--password <pass>", "Wallet password (required with --confirm)")
-  .option("--spread <n>", "Bin spread ±N around active bin", String(BIN_SPREAD))
-  .option("--force", "Force rebalance even if position is in range (recenter around active bin)")
-  .action(async (opts) => {
-    try {
-      const poolId: string = opts.pool;
-      const wallet: string = opts.wallet;
-      const spread = Math.min(Math.max(parseInt(opts.spread, 10) || BIN_SPREAD, 1), 10);
-      const confirmed: boolean = opts.confirm === true;
-      const force: boolean = opts.force === true;
-
-      // 1. Fetch pool + position data
-      const pools = await fetchPools();
-      const pool = pools.find((p) => p.pool_id === poolId);
-      if (!pool) {
-        out("error", "run", null, `Pool ${poolId} not found`);
-        return;
-      }
-
-      const [userBins, binsData, stxBal] = await Promise.all([
-        fetchUserPositions(poolId, wallet),
-        fetchPoolBins(poolId),
-        fetchStxBalance(wallet),
-      ]);
-
-      if (userBins.length === 0) {
-        out("blocked", "run", { pool_id: poolId }, "No position found in this pool");
-        return;
-      }
-
-      const activeBin = binsData.active_bin_id || pool.active_bin;
-      const health = assessPosition(pool, userBins, activeBin, binsData.bins);
-
-      // 2. Gate: already in range (skip with --force to recenter)
-      if (health.in_range && !force) {
-        out("success", "run", {
-          decision: "IN_RANGE",
-          reason: "Position is already in the active range, earning fees. No move needed. Use --force to recenter.",
-          health,
-        });
-        return;
-      }
-
-      // 3. Gate: non-zero position
-      if (BigInt(health.total_dlp) === 0n) {
-        out("blocked", "run", { health }, "Position has zero liquidity");
-        return;
-      }
-
-      // 4. Gate: gas
-      if (stxBal < 1) {
-        out("blocked", "run", { stx_balance: stxBal }, "Insufficient STX for gas (need ≥1 STX)");
-        return;
-      }
-
-      // 5. Gate: cooldown
-      const state = loadState();
-      const cdMs = cooldownRemaining(state, poolId);
-      if (cdMs > 0) {
-        const cdMin = Math.ceil(cdMs / 60_000);
-        out("blocked", "run", { cooldown_minutes: cdMin }, `Cooldown active, ${cdMin} minutes remaining`);
-        return;
-      }
-
-      // 6. Build atomic move plan: spread across ±spread bins
-      const movePositions = buildMovePositions(userBins, activeBin, spread);
-
-      const plan = {
-        pool_id: poolId,
-        pair: health.pair,
-        active_bin: activeBin,
-        atomic: true,
-        spread,
-        old_range: { min: health.user_bin_min, max: health.user_bin_max, bins: health.user_bins.length },
-        new_range: { min: activeBin - spread, max: activeBin + spread, bins: 2 * spread + 1 },
-        moves: movePositions.map((m) => ({
-          from: m.fromBinId + CENTER_BIN_ID,
-          to_offset: m.activeBinOffset,
-          to_bin: activeBin + m.activeBinOffset,
-          dlp: m.amount,
-        })),
-        stx_balance: stxBal,
-        estimated_gas_stx: 0.05,
-      };
-
-      // 7. Sanity: must have moves
-      if (movePositions.length === 0) {
-        out("blocked", "run", { health }, "No move positions to build");
-        return;
-      }
-
-      // 8. Dry run
-      if (!confirmed) {
-        out("success", "run", {
-          decision: "MOVE_NEEDED",
-          mode: "dry-run",
-          reason: `Position drifted ${health.drift} bins from active. Add --confirm --password <pass> to execute.`,
-          health,
-          plan,
-        });
-        return;
-      }
-
-      // 9. Validate pool contract format
-      if (!pool.pool_contract.includes(".") || !pool.token_x.includes(".") || !pool.token_y.includes(".")) {
-        out("error", "run", null, `Invalid contract format for pool ${poolId}: missing deployer.name separator`);
-        return;
-      }
-
-      // 10. Execute: single atomic transaction
-      if (!opts.password) {
-        out("blocked", "run", null, "--password required with --confirm");
-        return;
-      }
-
-      log("Decrypting wallet...");
-      const keys = await getWalletKeys(opts.password);
-      if (keys.stxAddress !== wallet) {
-        out("error", "run", null, `Wallet address mismatch: expected ${wallet}, got ${keys.stxAddress}`);
-        return;
-      }
-
-      const nonce = await fetchNonce(wallet);
-      log(`Nonce: ${nonce}`);
-
-      log(`Broadcasting atomic move (${movePositions.length} bins → ±${spread} around active ${activeBin})...`);
-      const moveTxId = await executeMove(keys.stxPrivateKey, pool, movePositions, nonce, activeBin);
-      log(`Move broadcast: ${moveTxId}`);
-
-      // Record cooldown
-      state[poolId] = { last_move_at: new Date().toISOString() };
-      saveState(state);
-
-      out("success", "run", {
-        decision: "EXECUTED",
-        health,
-        plan,
-        transaction: {
-          txid: moveTxId,
-          explorer: `${EXPLORER}/${moveTxId}?chain=mainnet`,
-        },
-      });
-    } catch (e: unknown) {
-      out("error", "run", null, (e as Error).message);
-    }
-  });
-
-// ── auto ──────────────────────────────────────────────────────────────────────
-
-program
-  .command("auto")
-  .description("Autonomous rebalancer: monitor all pools and auto-move when drift exceeds threshold")
-  .requiredOption("--wallet <address>", "STX address")
-  .requiredOption("--password <pass>", "Wallet password for signing")
-  .option("--interval <minutes>", "Check interval in minutes", "15")
-  .option("--drift-threshold <bins>", "Minimum bin drift to trigger move", "3")
-  .option("--spread <n>", "Bin spread ±N around active bin", String(BIN_SPREAD))
-  .option("--max-moves <n>", "Max moves per cycle (0 = unlimited)", "0")
-  .option("--once", "Run one cycle then exit (no loop)")
-  .action(async (opts) => {
-    const wallet: string = opts.wallet;
-    const intervalMs = Math.max(parseInt(opts.interval, 10) || 15, 5) * 60_000;
-    const driftThreshold = Math.max(parseInt(opts.driftThreshold, 10) || 3, 1);
-    const spread = Math.min(Math.max(parseInt(opts.spread, 10) || BIN_SPREAD, 1), 10);
-    const maxMoves = Math.max(parseInt(opts.maxMoves, 10) || 0, 0);
-    const once: boolean = opts.once === true;
-
-    // Decrypt wallet once at startup
-    log("Decrypting wallet...");
-    let keys: { stxPrivateKey: string; stxAddress: string };
-    try {
-      keys = await getWalletKeys(opts.password);
-      if (keys.stxAddress !== wallet) {
-        out("error", "auto", null, `Wallet address mismatch: expected ${wallet}, got ${keys.stxAddress}`);
-        return;
-      }
-    } catch (e: unknown) {
-      out("error", "auto", null, `Wallet decrypt failed: ${(e as Error).message}`);
-      return;
-    }
-
-    log(`Auto-rebalancer started: interval=${opts.interval}m, drift_threshold=${driftThreshold}, spread=±${spread}`);
-
-    let cycleCount = 0;
-
-    const runCycle = async (): Promise<{ moves: number; skipped: number; errors: number }> => {
-      cycleCount++;
-      const cycleStart = new Date().toISOString();
-      log(`Cycle ${cycleCount} starting at ${cycleStart}`);
-
-      let moves = 0;
-      let skipped = 0;
-      let errors = 0;
-
-      try {
-        const pools = await fetchPools();
-        const state = loadState();
-        const stxBal = await fetchStxBalance(wallet);
-
-        if (stxBal < 1) {
-          log(`Insufficient STX for gas: ${stxBal.toFixed(2)} STX`);
-          out("blocked", "auto", { cycle: cycleCount, stx_balance: stxBal }, "Insufficient STX for gas");
-          return { moves: 0, skipped: 0, errors: 1 };
-        }
-
-        for (const pool of pools) {
-          if (maxMoves > 0 && moves >= maxMoves) {
-            log(`Max moves (${maxMoves}) reached for this cycle`);
-            break;
-          }
-
-          try {
-            const [userBins, binsData] = await Promise.all([
-              fetchUserPositions(pool.pool_id, wallet),
-              fetchPoolBins(pool.pool_id),
-            ]);
-            if (userBins.length === 0) continue;
-
-            const activeBin = binsData.active_bin_id || pool.active_bin;
-            const health = assessPosition(pool, userBins, activeBin, binsData.bins);
-
-            // Skip if in range
-            if (health.in_range) {
-              log(`${pool.pool_id} (${health.pair}): in range, skip`);
-              continue;
-            }
-
-            // Skip if drift below threshold
-            if (health.drift < driftThreshold) {
-              log(`${pool.pool_id} (${health.pair}): drift ${health.drift} < threshold ${driftThreshold}, skip`);
-              skipped++;
-              continue;
-            }
-
-            // Skip if cooldown active
-            const cdMs = cooldownRemaining(state, pool.pool_id);
-            if (cdMs > 0) {
-              log(`${pool.pool_id}: cooldown ${Math.ceil(cdMs / 60_000)}m remaining, skip`);
-              skipped++;
-              continue;
-            }
-
-            // Skip if zero liquidity
-            if (BigInt(health.total_dlp) === 0n) {
-              log(`${pool.pool_id}: zero liquidity, skip`);
-              continue;
-            }
-
-            // Validate contract format
-            if (!pool.pool_contract.includes(".") || !pool.token_x.includes(".") || !pool.token_y.includes(".")) {
-              log(`${pool.pool_id}: invalid contract format, skip`);
-              errors++;
-              continue;
-            }
-
-            // Build atomic move plan: spread across ±spread bins
-            const movePositions = buildMovePositions(userBins, activeBin, spread);
-
-            if (movePositions.length === 0) {
-              log(`${pool.pool_id}: no move positions, skip`);
-              continue;
-            }
-
-            // Execute: single atomic transaction
-            log(`${pool.pool_id} (${health.pair}): drift ${health.drift} bins, MOVING (atomic, ±${spread})`);
-
-            const nonce = await fetchNonce(wallet);
-            const moveTxId = await executeMove(keys.stxPrivateKey, pool, movePositions, nonce, activeBin);
-            log(`  Move broadcast: ${moveTxId}`);
-
-            // Record cooldown
-            state[pool.pool_id] = { last_move_at: new Date().toISOString() };
-            saveState(state);
-
-            log(`  Complete: ${health.user_bin_min}-${health.user_bin_max} → ±${spread} around ${activeBin}`);
-            moves++;
-
-          } catch (e: unknown) {
-            log(`${pool.pool_id}: error, ${(e as Error).message}`);
-            errors++;
-          }
-        }
-      } catch (e: unknown) {
-        log(`Cycle ${cycleCount} failed: ${(e as Error).message}`);
-        errors++;
-      }
-
-      log(`Cycle ${cycleCount} done: ${moves} moves, ${skipped} skipped, ${errors} errors`);
-      return { moves, skipped, errors };
-    };
-
-    // First cycle
-    const firstResult = await runCycle();
-
-    if (once) {
-      out("success", "auto", {
-        mode: "once",
-        cycle: cycleCount,
-        ...firstResult,
-      });
-      return;
-    }
-
-    // Emit initial status
-    out("success", "auto", {
-      mode: "loop",
-      interval_minutes: Math.round(intervalMs / 60_000),
-      drift_threshold: driftThreshold,
-      spread,
-      cycle: cycleCount,
-      ...firstResult,
-      next_check: new Date(Date.now() + intervalMs).toISOString(),
-    });
-
-    // Loop
-    const loop = setInterval(async () => {
-      const result = await runCycle();
-      out("success", "auto", {
-        mode: "loop",
-        cycle: cycleCount,
-        ...result,
-        next_check: new Date(Date.now() + intervalMs).toISOString(),
-      });
-    }, intervalMs);
-
-    // Graceful shutdown
-    const shutdown = () => {
-      log("Shutting down auto-rebalancer...");
-      clearInterval(loop);
-      out("success", "auto", { mode: "shutdown", total_cycles: cycleCount });
-      process.exit(0);
-    };
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
   });
 
 // ── install-packs ─────────────────────────────────────────────────────────────

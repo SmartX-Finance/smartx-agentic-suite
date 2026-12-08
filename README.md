@@ -6,7 +6,8 @@ A skill is a small program an AI agent can choose to run. Each of the eight skil
 live on-chain state, checks a decision about money against explicit safety gates, and then either
 reports what it found or produces a plan to act on it. DeFi means lending, trading and earning
 apps that run on a blockchain. These skills run today on Stacks, one of Bitcoin's layers, with
-more to follow, and cover sBTC, Bitflow's HODLMM pools, Zest, Hermetica and Granite there.
+more to follow, and cover sBTC, Bitflow's HODLMM pools, Zest, Hermetica and Granite there. The
+SmartX app does not offer Granite yet; the library itself still reads it.
 
 - **This library keeps only what SmartX runs and maintains.** All eight are in
   [SmartX](https://smartx.finance)'s skill list. Seven skills SmartX no longer keeps moved to the
@@ -69,8 +70,8 @@ bins; a position earns trading fees only while the price is inside its range.
 | **Verify** | `sbtc-proof-of-reserve` | Whether the sBTC peg is actually backed, scored 0 to 100 with a GREEN, YELLOW or RED verdict, or says it could not verify |
 | **Monitor** | `hodlmm-bin-guardian` | Whether an LP position has drifted out of its earning range |
 | **Decide** | `hodlmm-rebalance-arbiter` | Combines drift and peg health into one REBALANCE, BLOCKED, IN_RANGE or DEGRADED verdict |
-| **Execute** | `stacks-alpha-engine` | Four protocol yield execution with three tier mapping and a multi gate pipeline |
-| **Execute** | `hodlmm-move-liquidity` | Withdraw from drifted bins and redeploy around the active bin |
+| **Plan** | `stacks-alpha-engine` | Deposits, withdrawals and moves across four protocols, through three tier mapping and a multi gate pipeline, as plans the wallet holder signs |
+| **Plan** | `hodlmm-move-liquidity` | The move of an out of range position back beside the price, as an unsigned transaction the wallet holder signs |
 | **Exit** | `hodlmm-emergency-exit` | A full withdrawal plan when the sBTC reserve is verified short, or when the position has sat out of range for two hours or more |
 | **Exit** | `zest-collateral-withdraw` | Takes all of one coin out of Zest collateral, as an unsigned transaction the wallet holder signs |
 
@@ -92,25 +93,24 @@ on incomplete information: a missing signal is never read as a safe one. It is n
 reserve that cannot be verified never stops a withdrawal or a repayment, and never by itself
 triggers an exit.
 
-**Explicit approval on write paths.** Read-only skills return analysis. Most write-capable skills
-emit a command specification or an unsigned transaction for review, rather than firing on their
-own judgment, so a human or a wallet holder stays in the loop on anything that moves value.
+**Explicit approval on write paths.** Read-only skills return analysis. Every write-capable skill
+returns an unsigned transaction, or a command for a wallet tool to build one, for review; none acts
+on its own judgment, so whoever holds the wallet decides on anything that moves value.
 
-**Who signs.** This repository stores no keys. One skill can still sign and broadcast a
-transaction itself, with the local wallet of whoever runs it: `hodlmm-move-liquidity`, through its
-`run` and `auto` commands, which sign in allow mode with no post-conditions, a floor of one share per
-bin, and pool and coin contracts named by Bitflow's API. Its `plan` command returns the move unsigned
-instead, in deny mode. Read its code before running `run` or `auto` against your own capital.
-
-**The packages that unlock a wallet are not pinned.** To unlock a wallet, `run` and `auto` pass its
-recovery phrase to `@stacks/wallet-sdk`, and decrypt an older wallet file with
-`@stacks/encryption`. This repository has no lockfile yet and pins neither package, so whoever
-installs them gets the newest version published that day, with whatever those pull in, never tested
-with this code. That hands a recovery phrase to a version nobody here has checked. Pin the versions
-you install and read them first, or use `plan`, which signs nothing.
-
-A formal per skill classification into read-only, plan-only and self-signing is in progress; see
-section 6 of [docs/SAFETY.md](docs/SAFETY.md).
+**Who signs.** You do. No skill in this repository signs or broadcasts a transaction, and none holds
+or asks for a private key, a recovery phrase or a wallet password. A write command returns a plan;
+whoever holds the wallet checks it and signs it there, and in SmartX that is always the person, in
+their own wallet. `hodlmm-move-liquidity`'s `plan` and `zest-collateral-withdraw`'s `plan` each
+return one unsigned transaction in deny mode, so the chain refuses any movement the plan does not
+name. `stacks-alpha-engine` returns unsigned contract calls, in deny mode apart from two kinds
+listed in its `SKILL.md` (DLMM swaps, in allow mode with what leaves and what comes back both
+pinned, and the Hermetica unstake, in allow mode as a known defect that SmartX will not put up for
+signing), and commands for a wallet tool to build into a transaction. `hodlmm-emergency-exit`
+returns one such wallet tool command for the pool it checks. A test, `tools/no-signing.test.ts`,
+fails if any skill's code signs, broadcasts, or loads a wallet package. Earlier versions of
+`hodlmm-move-liquidity` also had `run` and `auto`, which signed with the local wallet of whoever ran
+them; both were removed on 8 December 2026, and section 6 of [docs/SAFETY.md](docs/SAFETY.md) says
+what each skill does.
 
 ## Running a skill
 
@@ -136,9 +136,7 @@ bun run skills/zbg-yield-scout/zbg-yield-scout.ts run --wallet <your Stacks addr
 ```
 
 The last line is read-only: it reads a wallet's public balances and positions and moves nothing.
-The one skill that signs for itself, `hodlmm-move-liquidity`, also loads `@stacks/wallet-sdk`, and
-for an older wallet file `@stacks/encryption`, when its `run` or `auto` signs. Neither is pinned:
-read [Who signs](#safety-model) before you install them.
+No skill needs a wallet package or a wallet's secrets: a `--wallet` option takes a public address.
 
 Each skill directory contains:
 
@@ -160,9 +158,9 @@ test that passes on another day.
 
 ## Proven on mainnet
 
-These are not simulations. The three skills here whose write paths have executed on mainnet:
+These are not simulations. The three skills here whose plans have been signed on mainnet:
 
-- **`stacks-alpha-engine`** drove the multi-transaction proof run of 2026-04-22 across Zest, Granite and Hermetica, which is also what surfaced the Granite post-condition bugs documented in [docs/SAFETY.md](docs/SAFETY.md). Nine transactions are cited as proofs, including the deliberate failures kept as bug evidence.
+- **`stacks-alpha-engine`**, in an earlier version, planned the multi-transaction proof run of 2026-04-22 across Zest, Granite and Hermetica, and the builder agent signed each transaction with its own wallet. That run is also what surfaced the Granite post-condition bugs documented in [docs/SAFETY.md](docs/SAFETY.md). Nine transactions are cited as proofs, including the deliberate failures kept as bug evidence. Three of the engine's plans have since been signed through SmartX in the owner's own wallet (see [Status inside SmartX](#status-inside-smartx)).
 - **`zest-collateral-withdraw`** planned a whole USDCx Zest position that the owner signed through SmartX in their own wallet on 2026-09-17 at block 9,006,569: `v0-8-market.collateral-remove-redeem` in deny mode, 5.000012 USDCx back. Transaction [`ca780dea...8cc8b2ff`](https://explorer.hiro.so/txid/0xca780dea38b16a7c4a719060ec58c8d345397dbe989b90162332f2697cc8b2ff?chain=mainnet).
 - **`hodlmm-move-liquidity`** planned the move of an out of range position in the STX and USDCx pool back beside the price, which the owner signed through SmartX in their own wallet on 2026-09-17 at block 9,012,396: `dlmm-liquidity-router-v-1-1.move-liquidity-multi` in deny mode, one transaction, five new positions. Transaction [`d3a94692...e2e3d8a3`](https://explorer.hiro.so/txid/0xd3a946925898affe75ca3ec3631aa263b90fa40d190a5bc159874a29e2e3d8a3?chain=mainnet).
 
@@ -184,7 +182,7 @@ Two different statuses apply to these skills and they are worth keeping apart. A
 | Live on at least one path | 3 | `stacks-alpha-engine`, `hodlmm-move-liquidity`, `zest-collateral-withdraw` |
 | Offered, no live path | 5 | `zbg-yield-scout`, `sbtc-proof-of-reserve`, `hodlmm-bin-guardian`, `hodlmm-rebalance-arbiter`, `hodlmm-emergency-exit` |
 
-SmartX shows the status on every answer it returns, and only calls a command it can run without holding a key. `hodlmm-move-liquidity` is offered only through its read-only `scan` and its `plan` command; `plan`, added on 2026-09-17, returns the move as an unsigned transaction for the wallet holder to sign. Its `run` and `auto` commands sign with the skill's own key, and SmartX never calls them.
+SmartX shows the status on every answer it returns, and only calls a command it can run without holding a key. `hodlmm-move-liquidity` is offered through its read-only `scan` and its `plan` command; `plan`, added on 2026-09-17, returns the move as an unsigned transaction for the wallet holder to sign. The skill's earlier `run` and `auto` commands, which signed with the local wallet of whoever ran them, were never called by SmartX and were removed on 8 December 2026.
 
 ### Which copy SmartX actually runs
 
@@ -195,22 +193,21 @@ three**.
 
 `hodlmm-bin-guardian` and `hodlmm-move-liquidity` were pinned here too on
 2026-09-11. SmartX started reading a second library that day (for the Bitflow swap
-skill), and both names exist there too, in copies 61 and 106 lines different from
-these. Those registry copies would have started in place of the ones SmartX
-actually measured when it vetted them, so these two are held here until the
-registry copies are measured in turn.
+skill), and both names exist there too, in copies that were 61 and 106 lines different
+from these on that day. Those registry copies would have started in place of the ones
+SmartX actually measured when it vetted them, so these two are held here until the
+registry copies are measured in turn. The registry's copy of `hodlmm-move-liquidity` still
+has `run` and `auto`; removing them here on 8 December 2026 did not change it.
 
 `zest-collateral-withdraw` joined the pinned list on 2026-09-17, when it moved here
 from our registry fork. It exists only in this repository now, so this copy is the
 one SmartX runs.
 
-Why the copy matters was learned the hard way, and it was a real defect rather than
-a preference. This repository was built as a public showcase and became the runtime
-without anybody diffing it against upstream again. By the time it was measured,
-SmartX was running `hodlmm-inventory-balancer` **371 lines shorter** than the copy
-that was reviewed and merged, missing that entire review chain. SmartX then resolved
-that skill and `hermetica-yield-rotator` from upstream instead. Since 8 December 2026
-both are in the archive, and SmartX offers neither.
+Why the copy matters: this repository began as a public showcase and became the runtime
+without being compared with upstream again. When it was compared, its copy of
+`hodlmm-inventory-balancer` was 371 lines shorter than the one reviewed and merged upstream.
+SmartX then took that skill and `hermetica-yield-rotator` from upstream instead, and since
+8 December 2026 both are in the archive and SmartX offers neither.
 
 ## The archive
 
@@ -229,9 +226,9 @@ promise: a fix to the safety of any skill in this library is published as soon a
 The archive makes no such promise. It is not maintained, a review of all fifteen skills in
 October 2026 found problems in each of the seven, and its README names them and says plainly not
 to use them with real funds. The same review also found things to fix in skills kept here, and
-those are being fixed in this library, starting with the move skill's manual, which now says plainly
-that its `run` and `auto` commands sign with no loss limit. The seven's history went with them, and their
-state in this repository before the split is kept at
+those are being fixed in this library, starting with the move skill: its `run` and `auto` commands,
+which signed with no loss limit, were removed on 8 December 2026. The seven's history went with
+them, and their state in this repository before the split is kept at
 [`c3be639`](https://github.com/SmartX-Finance/smartx-agentic-suite/tree/c3be639).
 
 ## Repository layout
@@ -239,7 +236,7 @@ state in this repository before the split is kept at
 ```
 skills/     8 skills, each with SKILL.md, AGENT.md, README.md and a TypeScript implementation
 docs/       architecture, safety model and provenance
-tools/      the test runner
+tools/      the test runner, and the test that no skill signs or broadcasts
 ```
 
 ## Contributing
@@ -265,9 +262,9 @@ planned release.
 
 MIT. See [LICENSE](LICENSE).
 
-This is working software that moves real value on a live network. It is offered as open source
-under the MIT license, without warranty. Read the code and understand the gates before running any
-write path against your own capital.
+These skills read live mainnet state and write plans for transactions that move real value once a
+wallet holder signs them. They are offered as open source under the MIT license, without warranty.
+Read a plan, and the code that built it, before you sign it.
 
 ## Related
 

@@ -38,32 +38,32 @@ The plans SmartX has had signed from this library are built in deny mode, so the
 
 ## 5. Cooldowns and slippage floors
 
-Skills that can write keep a cooldown, so a misfiring loop cannot churn a position. Each keeps its own, in its own state file in the home directory of whoever runs it, so one skill's window never holds back another's. The figures, read from the code:
+Two skills that can write keep a cooldown, so a misfiring loop cannot churn a position. Each keeps its own, in its own state file in the home directory of whoever runs it, so one skill's window never holds back another's. The figures, read from the code:
 
 | Skill | Cooldown | How it is counted |
 |---|---|---|
-| `hodlmm-move-liquidity` | 4 hours | Per pool, from its last signed move. Only `run` and `auto` keep it; `plan` neither checks nor starts it |
 | `stacks-alpha-engine` | 4 hours | One window for every pool, started when `rebalance --confirm` returns its instructions, whether or not they are then signed or land. Until it passes, `deploy`, `withdraw`, `rebalance`, `migrate`, `borrow` and `repay` are all refused, previews included, so a withdrawal or a repayment waits too. Only `emergency`, which takes everything out, skips it |
 | `hodlmm-emergency-exit` | 30 minutes | One window for every pool, from the last exit plan it built |
 | `zest-collateral-withdraw` | None | |
+| `hodlmm-move-liquidity` | None | `plan` neither checks nor starts one. The 4 hour window per pool belonged to the earlier `run` and `auto` commands, which signed for themselves and were removed on 8 December 2026 |
 
 `hodlmm-bin-guardian` also reports a 4 hour window, read from a file nothing in this library writes, so it holds nothing back unless another tool keeps that file.
 
-Slippage floors are each skill's own. `hodlmm-move-liquidity`'s `plan` asks the pool for at least 99.5% of the shares it expects each leg to mint, and refuses a move that could claim back less than 99% of the value moved; `zest-collateral-withdraw` sets the coin it expects back as a minimum the vault itself enforces, and repeats it as a deny mode condition. `hodlmm-move-liquidity`'s `run` and `auto`, which sign for themselves, sign in allow mode, ask for at least one share per bin, attach no post-conditions, and use the pool and coin contracts named by Bitflow's API, so they rest on the router's own checks and on that API answer being right.
+Slippage floors are each skill's own. `hodlmm-move-liquidity`'s `plan` asks the pool for at least 99.5% of the shares it expects each leg to mint, and refuses a move that could claim back less than 99% of the value moved; `zest-collateral-withdraw` sets the coin it expects back as a minimum the vault itself enforces, and repeats it as a deny mode condition. The move skill's earlier `run` and `auto` commands asked for only one share per bin and signed in allow mode with no post-conditions; they were removed on 8 December 2026.
 
 ## 6. Read-only by default, explicit approval on writes
 
-Skills fall into three shapes.
+Skills fall into two shapes, and none signs.
 
 **Analysis skills** return information and recommendations with nothing to sign: `zbg-yield-scout`, `sbtc-proof-of-reserve`, `hodlmm-bin-guardian`, `hodlmm-rebalance-arbiter`.
 
-**Plan-emitting skills** produce an executable command specification or an unsigned transaction for review rather than firing on their own judgment: `stacks-alpha-engine`, `hodlmm-emergency-exit`, `zest-collateral-withdraw`, and `hodlmm-move-liquidity` through its `plan` command.
+**Plan-emitting skills** produce an unsigned transaction, or a command for a wallet tool to build into one, for review rather than firing on their own judgment: `stacks-alpha-engine`, `hodlmm-emergency-exit`, `zest-collateral-withdraw`, and `hodlmm-move-liquidity` through its `plan` command. Whoever holds the wallet signs; the skill never does.
 
-**Self-signing paths** remain in one skill, which signs with the local wallet of whoever runs it: `hodlmm-move-liquidity`, through its `run` and `auto` commands. They unlock that wallet with packages this repository does not pin, and there is no lockfile yet, so whoever installs them gets the newest version published that day; [Who signs](../README.md#safety-model) in the README says what that means. `hodlmm-position-exit`, which also signed for itself, moved to the [archive](https://github.com/SmartX-Finance/smartx-skills-archive) on 8 December 2026.
+**No skill signs for itself.** None signs or broadcasts a transaction, or holds or asks for a private key, a recovery phrase or a wallet password, and `tools/no-signing.test.ts` fails if any skill's code does. Two skills once could. `hodlmm-move-liquidity` signed with the local wallet of whoever ran its `run` and `auto` commands, unlocked through wallet packages this repository never pinned; both commands were removed on 8 December 2026. `hodlmm-position-exit`, which also signed for itself, moved to the [archive](https://github.com/SmartX-Finance/smartx-skills-archive) that day. [Who signs](../README.md#safety-model) in the README says what each write command returns.
 
-That second shape matters beyond this repository. A skill that can construct a transaction without signing it is a skill that can run under a non-custodial model, where the person holding the keys signs and the agent never does. That is the design SmartX is built on.
+The plan-emitting shape matters beyond this repository. A skill that can construct a transaction without signing it is a skill that can run under a non-custodial model, where the person holding the keys signs and the agent never does. That is the design SmartX is built on.
 
-A formal per-skill classification into read-only, plan-only and self-signing is in progress. Until it is published, treat the grouping above as descriptive of intent rather than an audited guarantee, and read the implementation before running any write path against your own capital.
+A formal per-skill classification into read-only and plan-only is in progress. Until it is published, treat the grouping above as descriptive of intent rather than an audited guarantee; the one part a test checks is that no skill signs. Read a plan before you sign it.
 
 ## 7. Quantum exposure
 

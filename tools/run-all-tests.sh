@@ -53,7 +53,11 @@ while IFS= read -r file; do
   fi
 # A dependency's own tests are not ours to run or to fail on. Nothing installs
 # into `skills/` today, and `bun test` would happily run them if anything did.
-done < <(find skills -not -path '*/node_modules/*' -name '*.test.ts' | sort)
+#
+# tools/ holds one test of its own: the library-wide check that no skill signs or
+# broadcasts (tools/no-signing.test.ts). It sits outside skills/ so its own list of
+# forbidden patterns is not a hit.
+done < <(find skills tools -not -path '*/node_modules/*' -name '*.test.ts' | sort)
 
 printf '\n%d file(s) passed' "$pass"
 if [ ${#failed[@]} -eq 0 ]; then

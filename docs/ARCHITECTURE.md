@@ -6,7 +6,7 @@ These skills are not eight separate tools. They are stages in one pipeline, and 
 
 The clearest example is `hodlmm-rebalance-arbiter`. It moves no capital and signs nothing. It reads the two signals that `hodlmm-bin-guardian` and `sbtc-proof-of-reserve` each produce on their own, measuring both itself: bin drift, from the pool's bins and the wallet's position on Bitflow, and peg health, from the sBTC contracts on Stacks and the signers' address on Bitcoin. It collapses them into a single verdict of REBALANCE, BLOCKED or IN_RANGE, or DEGRADED when a signal could not be read. That verdict is what a write-capable skill acts on.
 
-The same pattern repeats. `hodlmm-emergency-exit` composes peg safety with bin-range analysis to decide whether to pull everything out. `stacks-alpha-engine` runs proof-of-reserve verification as one stage of a multi gate pipeline before it will execute anything.
+The same pattern repeats. `hodlmm-emergency-exit` composes peg safety with bin-range analysis to decide whether to pull everything out. `stacks-alpha-engine` runs proof-of-reserve verification as one stage of a multi gate pipeline before it will plan any write.
 
 Signal producers stay separate from decision makers, and decision makers stay separate from executors. A bad signal cannot directly cause a transaction; it has to pass a gate that was written to distrust it.
 
@@ -51,7 +51,7 @@ Skills read live state. There is no cached snapshot layer and no indexer of our 
 - **mempool.space** for the Bitcoin chain: the sBTC signers' address, its balance and its recent payouts, read by the reserve check that `sbtc-proof-of-reserve`, `hodlmm-rebalance-arbiter` and `stacks-alpha-engine` each run
 - **Protocol contracts directly** through read-only calls where an API would lag or mislead
 
-That last point is a deliberate correctness choice. The DLMM active bin identifier is signed on chain but presented unsigned with an offset by the API, and the Bitflow active-bin cache can lag reality. Skills that care about correctness cross-check on chain before broadcasting rather than trusting the convenience endpoint.
+That last point is a deliberate correctness choice. The DLMM active bin identifier is signed on chain but presented unsigned with an offset by the API, and the Bitflow active-bin cache can lag reality. Skills that care about correctness cross-check on chain before building a transaction rather than trusting the convenience endpoint.
 
 ## Skill anatomy
 
@@ -70,6 +70,6 @@ The split matters. `SKILL.md` is what an agent reads to decide whether this skil
 
 [SmartX](https://smartx.finance) is a non-custodial product where a user connects their own wallet, asks in plain language for something to be done with their capital, and signs any resulting transaction themselves. The agent never signs for the user.
 
-This suite is where that product's competence comes from, and the plan-emitting skills described in [SAFETY.md](SAFETY.md) are the shape that model requires: a skill that constructs a transaction and stops, leaving the signature to whoever holds the keys.
+This suite is where that product's competence comes from, and the plan-emitting skills described in [SAFETY.md](SAFETY.md) are the shape that model requires: a skill that constructs a transaction and stops, leaving the signature to whoever holds the keys. Every skill here that writes has that shape. The last commands that signed for themselves, the move skill's `run` and `auto`, were removed on 8 December 2026.
 
 The suite also stands alone. Nothing here depends on SmartX, and every skill runs directly from its own CLI.

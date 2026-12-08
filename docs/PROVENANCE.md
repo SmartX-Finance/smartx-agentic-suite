@@ -115,7 +115,7 @@ Transaction [`0xca780dea38b16a7c4a719060ec58c8d345397dbe989b90162332f2697cc8b2ff
 | Block | 9,006,569 at 2026-09-17T00:43:35Z |
 
 **`hodlmm-move-liquidity`, an out of range position moved back beside the price.**
-Transaction [`0xd3a946925898affe75ca3ec3631aa263b90fa40d190a5bc159874a29e2e3d8a3`](https://explorer.hiro.so/txid/0xd3a946925898affe75ca3ec3631aa263b90fa40d190a5bc159874a29e2e3d8a3?chain=mainnet), verified 2026-12-08. Planned by the skill's `plan` command, checked by SmartX at signing, and signed by the owner in their own wallet. The pool's active bin read -95 in the block before; the whole position sat in bin -1 and moved into bins -94 to -90 in one transaction, with no coin leaving the wallet.
+Transaction [`0xd3a946925898affe75ca3ec3631aa263b90fa40d190a5bc159874a29e2e3d8a3`](https://explorer.hiro.so/txid/0xd3a946925898affe75ca3ec3631aa263b90fa40d190a5bc159874a29e2e3d8a3?chain=mainnet), verified 2026-12-08. Planned by the skill's `plan` command, checked by SmartX at signing, and signed by the owner in their own wallet. The pool's active bin read -95 in the block before; the whole position sat in bin -1 and moved into bins -94 to -90 in one transaction, with no coin leaving the wallet. The skill's earlier mainnet moves, from April 2026 and listed in its README, were signed by the skill itself with the builder agent's own wallet, in allow mode, through its `run` and `auto` commands; both were removed on 8 December 2026.
 
 | Field | Value |
 |---|---|
@@ -127,7 +127,7 @@ Transaction [`0xd3a946925898affe75ca3ec3631aa263b90fa40d190a5bc159874a29e2e3d8a3
 | Post-conditions | deny mode, seven conditions, among them exactly 109,381,108 pool shares out of the sender |
 | Block | 9,012,396 at 2026-09-17T19:30:35Z |
 
-**Multi-transaction proof run.** On 2026-04-22 a mainnet cycle exercised the write paths across the **Zest, Granite and Hermetica** skills, surfacing the Granite post-condition bugs documented in [SAFETY.md](SAFETY.md). Nine transactions are cited as proofs; the full window from block 7,702,816 to 7,703,650 contains 13 transactions including the deliberate failures, and cost 39,272 micro-STX in total, about $0.009 at the STX price on the day.
+**Multi-transaction proof run.** On 2026-04-22 a mainnet cycle exercised the write paths across the **Zest, Granite and Hermetica** skills, surfacing the Granite post-condition bugs documented in [SAFETY.md](SAFETY.md). Nine transactions are cited as proofs; the full window from block 7,702,816 to 7,703,650 contains 13 transactions including the deliberate failures, and cost 39,272 micro-STX in total, about $0.009 at the STX price on the day. All 13 were signed by the builder agent's own wallet, `SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY`, from plans made by earlier versions of the skills.
 
 | Leg | Transaction | Result |
 |---|---|---|
