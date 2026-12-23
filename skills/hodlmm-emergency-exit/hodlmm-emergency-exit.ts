@@ -349,8 +349,11 @@ function makeDecision(
   // A reserve that could not be verified, or one just under full backing (a withdrawal still settling reads so), is no
   // reason to exit. It is said beside whatever the position decides and turns a calm HOLD into a warning not to add
   // liquidity; it never turns anything into an exit, and never holds back an exit the position calls for.
+  // The check's own reason goes in the bracket. Without one, that is what is said: its recommendation is a whole
+  // answer of its own, and in the bracket it told the person the same thing twice.
+  const why = audit.error?.trim();
   const caution = signal === "DATA_UNAVAILABLE"
-    ? `The sBTC reserve could not be verified (${audit.error ?? audit.recommendation}). This is not a finding that sBTC is unbacked, and not a reason to exit. Do not add liquidity until it reads.`
+    ? `The sBTC reserve could not be verified${why ? ` (${why})` : ", and the check gave no reason"}. This is not a finding that sBTC is unbacked, and not a reason to exit. Do not add liquidity until it reads.`
     : signal === "YELLOW"
     ? `Reserve signal YELLOW (reserve_ratio: ${audit.reserve_ratio}, score: ${audit.score}): ${audit.recommendation} YELLOW alone is not an exit. Do not add liquidity while it reads YELLOW.`
     : null;

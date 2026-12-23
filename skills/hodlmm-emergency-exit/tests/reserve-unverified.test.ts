@@ -138,6 +138,23 @@ describe("the class: a reserve that could not be verified is never an exit on it
   });
 });
 
+describe("the reserve sentence, with and without the check's reason", () => {
+  const TAIL = " This is not a finding that sBTC is unbacked, and not a reason to exit. Do not add liquidity until it reads.";
+  const unverified = (error?: string) => async () => ({
+    status: "error", score: null, risk_level: "unknown", hodlmm_signal: "DATA_UNAVAILABLE", reserve_ratio: null, breakdown: null,
+    recommendation: "Could not verify the sBTC reserve: it timed out. This is not a finding that sBTC is unbacked, and nothing here says to exit.",
+    alert: true, ...(error === undefined ? {} : { error }),
+  });
+
+  test("a reason is said in brackets; none is said as none, and the check's whole answer is never put in the bracket", async () => {
+    const said = async (error?: string) => (await exitFor(NONE, unverified(error))).data.exit_reason;
+    expect(await said("it timed out")).toBe(`No HODLMM position found. The sBTC reserve could not be verified (it timed out).${TAIL}`);
+    for (const none of [undefined, "", "  "]) {
+      expect(await said(none)).toBe(`No HODLMM position found. The sBTC reserve could not be verified, and the check gave no reason.${TAIL}`);
+    }
+  });
+});
+
 describe("what a dlmm_1 holder is told on the answers read on 7 December", () => {
   test("a holder in range is told the position is safe, never to exit: sBTC was fully backed", async () => {
     const r = await exitFor(IN_RANGE, audit((a) => (a === LIVE ? { body: REC.signers_address } : { failed: "HTTP 400" })));
