@@ -809,6 +809,18 @@ export function retryWaitMs(attempt: number, retryAfter: string | null, jitter =
   return backoffMs(attempt, jitter);
 }
 
+/**
+ * What a refusal says about the wait a server asked for, or nothing.
+ *
+ * Only a plain whole number of seconds, up to six digits, is repeated. The header is the other
+ * server's to write: it may be a date, which is not "s", or any words at all, and
+ * this sentence ends up in front of a person. The wait itself is `retryWaitMs`'s
+ * reading of the same header; this decides only what is said.
+ */
+export function askedWaitWords(retryAfter: string | null): string {
+  return retryAfter !== null && /^[0-9]{1,6}$/.test(retryAfter) ? `, and it asked for ${retryAfter}s before retrying` : "";
+}
+
 async function fetchJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
   let lastError: Error = new Error(`no request was made for ${url}`);
 
@@ -855,10 +867,7 @@ async function fetchJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
     // caught the old order losing the figure on the final pass, which made the
     // same refusal read two different ways depending on when it arrived.
     const retryAfter = res.headers.get("retry-after");
-    const asked = retryAfter !== null && retryAfter.trim() !== ""
-      ? `, and it asked for ${retryAfter}s before retrying`
-      : "";
-    lastError = new Error(`HTTP ${res.status} from ${url}${asked}`);
+    lastError = new Error(`HTTP ${res.status} from ${url}${askedWaitWords(retryAfter)}`);
     if (!RETRY_STATUSES.has(res.status) || attempt === MAX_ATTEMPTS) throw lastError;
     // Null means the server named a wait longer than this run can spend. Refuse
     // now rather than sleep to the ceiling and ask twice more for one answer.

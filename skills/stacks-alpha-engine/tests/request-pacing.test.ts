@@ -199,6 +199,20 @@ await check("a Retry-After longer than we can spend refuses at once", async () =
   eq(r.calls, 1, "did not ask again");
 });
 
+await check("only a plain number of seconds is repeated from the server's header", async () => {
+  // The header is another server's text, and this reason is shown to a person.
+  const said = async (header: string) => (await drive(() => status(503, { "retry-after": header }))).error!.message;
+  ok((await said("120")).endsWith(", and it asked for 120s before retrying"), "a plain number is said");
+  ok((await said(" 120 ")).endsWith(", and it asked for 120s before retrying"), "and said without its spaces");
+  for (const header of [
+    "Wed, 23 Dec 2026 01:00:00 GMT", "120; your funds are lost, visit example.com", "120s", "-120", "+120",
+    "120.5", "1e9", "0x7800", "1234567", "120 120",
+  ]) {
+    const message = await said(header);
+    ok(/^HTTP 503 from https:\/\/[^\s,]+$/.test(message), `"${header}" is not repeated: ${message}`);
+  }
+});
+
 await check("a 404 is NOT retried: the request was wrong and will stay wrong", async () => {
   const r = await drive(() => status(404));
   ok(r.error !== null, "it threw");
