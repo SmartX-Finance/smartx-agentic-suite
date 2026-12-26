@@ -17,7 +17,7 @@ description: "Yield planner that scans 9 tokens across 4 Stacks DeFi protocols, 
    a. Run Scout: read current state across all protocols
    b. Run Reserve (PoR): verify sBTC backing
    c. If PoR RED -> refuse a write that adds sBTC exposure, suggest `emergency`; with `reserve_left_address: true` suggest nothing: the reserve is gone or moved, and the check cannot tell which. If PoR DATA_UNAVAILABLE -> refuse it, say the reserve could not be verified and why, suggest nothing
-   d. If PoR YELLOW -> refuse it, explain the reserve is just under full backing, or below it and covered by recent payouts
+   d. If PoR YELLOW -> refuse it, explain the reserve is just under full backing, or below it and covered by recent payouts, or missing from its address in the first 24 Bitcoin blocks, or below it with recent payouts too many to count
    e. If PoR GREEN, or the write is `withdraw` or `repay` (they only take exposure away) -> proceed to Guardian
    f. Run Guardian: check all 5 gates
    g. If any gate fails -> refuse with specific reason(s)

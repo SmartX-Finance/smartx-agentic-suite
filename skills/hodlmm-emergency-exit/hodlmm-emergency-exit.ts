@@ -46,20 +46,58 @@ interface ExitState {
   last_exit_at:        string | null;
   last_exit_reason:    string | null;
   last_exit_pool:      string | null;
-  out_of_range_since:  string | null;   // ISO timestamp when bins first went OOR
+  /**
+   * When each wallet's bins in each pool were first seen out of range: an ISO time keyed "<wallet>/<pool id>". One
+   * time for every wallet and pool made a second pool read "out of range for 3.0h" on its first look, and a
+   * withdrawal was prepared. Files written before that hold a bare string or null here: read as no time for any pair.
+   */
+  out_of_range_since:  Record<string, string>;
   total_exits:         number;
 }
 
 function readState(): ExitState {
+  const fresh = (): ExitState => ({
+    last_exit_at: null, last_exit_reason: null,
+    last_exit_pool: null, out_of_range_since: {},
+    total_exits: 0,
+  });
   try {
-    return JSON.parse(readFileSync(STATE_FILE, "utf8"));
+    const kept: unknown = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+    // A file that parses to something other than an object (null, a number, a list) is no state at all.
+    return typeof kept === "object" && kept !== null && !Array.isArray(kept) ? kept as ExitState : fresh();
   } catch {
-    return {
-      last_exit_at: null, last_exit_reason: null,
-      last_exit_pool: null, out_of_range_since: null,
-      total_exits: 0,
-    };
+    return fresh();
   }
+}
+
+/** The key one wallet's position in one pool is tracked under. */
+const pairKey = (wallet: string, poolId: string) => `${wallet}/${poolId}`;
+
+/** The times kept, as a record. Anything else (an older file's bare string, null, a list) is no time for any pair. */
+function outOfRangeTimes(state: ExitState): Record<string, unknown> {
+  const kept: unknown = state.out_of_range_since;
+  return typeof kept === "object" && kept !== null && !Array.isArray(kept) ? kept as Record<string, unknown> : {};
+}
+
+/**
+ * When this pair was first seen out of range, in milliseconds, or null. A time that does not parse, is not a string,
+ * or lies in the future is no time: it is never read as hours out of range, so it can never ripen into an exit.
+ */
+function outOfRangeSince(state: ExitState, key: string): number | null {
+  const times = outOfRangeTimes(state);
+  const raw = Object.prototype.hasOwnProperty.call(times, key) ? times[key] : undefined;
+  if (typeof raw !== "string") return null;
+  const at = new Date(raw).getTime();
+  return Number.isFinite(at) && at <= Date.now() ? at : null;
+}
+
+/** Sets this pair's time, or clears it with null. Every other pair's time is left as it was. */
+function setOutOfRangeSince(state: ExitState, key: string, iso: string | null): void {
+  const times: Record<string, string> = {};
+  for (const [k, v] of Object.entries(outOfRangeTimes(state))) if (typeof v === "string") times[k] = v;
+  if (iso === null) delete times[key];
+  else times[key] = iso;
+  state.out_of_range_since = times;
 }
 
 function writeState(state: ExitState): void {
@@ -334,7 +372,8 @@ async function checkPosition(wallet: string, poolId: string): Promise<PositionCh
 function makeDecision(
   audit: AuditResult,
   position: PositionCheck,
-  state: ExitState,
+  /** When this wallet's bins in this pool were first seen out of range, or null when no time is kept for the pair. */
+  outSince: number | null,
 ): { decision: ExitDecision; reason: string } {
   const signal = audit.hodlmm_signal;
 
@@ -377,9 +416,7 @@ function makeDecision(
     const held = position.user_bins;
     const inGap = held.length > 0 && position.active_bin > Math.min(...held) && position.active_bin < Math.max(...held);
     const where = inGap ? "Active bin in a gap between your bins, where you hold nothing, so no fees are earned" : "Bins out of range";
-    const oorSince = state.out_of_range_since
-      ? new Date(state.out_of_range_since).getTime()
-      : Date.now();
+    const oorSince = outSince ?? Date.now();
     const oorHours = (Date.now() - oorSince) / 3_600_000;
 
     if (oorHours >= OUT_OF_RANGE_GRACE_H) {
@@ -462,14 +499,16 @@ export async function evaluateExit(opts: {
     const position = await checkPosition(wallet, poolId);
 
     // Step 3: Decision
-    const { decision, reason } = makeDecision(audit, position, state);
+    // The out-of-range time of this wallet in this pool, and of no other pair.
+    const pair = pairKey(wallet, poolId);
+    const { decision, reason } = makeDecision(audit, position, outOfRangeSince(state, pair));
 
-    // Update out-of-range tracking
-    if (position.in_range === false && !state.out_of_range_since) {
-      state.out_of_range_since = new Date().toISOString();
+    // Update out-of-range tracking, for this pair only
+    if (position.in_range === false && outOfRangeSince(state, pair) === null) {
+      setOutOfRangeSince(state, pair, new Date().toISOString());
       writeState(state);
-    } else if (position.in_range !== false && state.out_of_range_since) {
-      state.out_of_range_since = null;
+    } else if (position.in_range !== false && Object.prototype.hasOwnProperty.call(outOfRangeTimes(state), pair)) {
+      setOutOfRangeSince(state, pair, null);
       writeState(state);
     }
 
@@ -505,15 +544,16 @@ export async function evaluateExit(opts: {
       state.last_exit_at = new Date().toISOString();
       state.last_exit_reason = reason;
       state.last_exit_pool = poolId;
-      state.out_of_range_since = null;
+      setOutOfRangeSince(state, pair, null);
       state.total_exits += 1;
       writeState(state);
     }
 
     // Calculate OOR hours
     let oorHours: number | null = null;
-    if (state.out_of_range_since) {
-      oorHours = (Date.now() - new Date(state.out_of_range_since).getTime()) / 3_600_000;
+    const pairSince = outOfRangeSince(state, pair);
+    if (pairSince !== null) {
+      oorHours = (Date.now() - pairSince) / 3_600_000;
       oorHours = parseFloat(oorHours.toFixed(1));
     }
 

@@ -363,7 +363,7 @@ describe("the scan's report and headline give no advice to put money in, whateve
     break_prices: { hodlmm_range_exit_low_usd: null, hodlmm_range_exit_high_usd: null, hodlmm_range_exit_pool: null, hodlmm_range_exit_unread: null, current_sbtc_price_usd: 48539 },
     data_sources: [],
   });
-  const ADVICE = /deploy now|missed|consider rebalanc/i;
+  const PUSH = /deploy now|missed|consider rebalanc|then deploy|then deposit|then stake|comes first|get via|swap first|swap part|swap into|\bneed [a-z]|acquire to unlock|how to get|profitable|negligible|worth doing|your call/i;
   const reserves: [string, () => ReturnType<typeof io>["io"], string, boolean][] = [
     ["fully backed", () => io().io, "GREEN", false],
     ["backed 99.7%", () => io(holding(0.997)).io, "YELLOW", false],
@@ -383,7 +383,7 @@ describe("the scan's report and headline give no advice to put money in, whateve
       expect(report, name).toContain("### With what you already hold\n| # | Protocol |");
       expect(report, name).toContain("| 1 | Zest | sBTC Supply (v2) | sBTC | 4% |");
       expect(report, name).toContain("> Best option: Zest sBTC Supply (v2) (sBTC) at 4% APY (~$0.01/day).\n");
-      expect([name, ADVICE.exec(report)?.[0] ?? null]).toEqual([name, null]);
+      expect([name, PUSH.exec(report)?.[0] ?? null]).toEqual([name, null]);
       // Whether a write would go through is the safety table's to say, and it says so on this reading.
       expect(report, name).toContain(`| **Can execute writes?** | **${signal === "GREEN" ? "YES" : "NO"}** |`);
     }
@@ -402,7 +402,122 @@ describe("the scan's report and headline give no advice to put money in, whateve
       const report: string = engine.renderReport(scan(true), await engine.checkReserve(reads()), guardian);
       expect(report, name).toContain(`> ${said}\n`);
       expect(report, name).toContain("sBTC-USDCx-10bps **OUT OF RANGE** bin 547");
-      expect([name, ADVICE.exec(report)?.[0] ?? null]).toEqual([name, null]);
+      expect([name, PUSH.exec(report)?.[0] ?? null]).toEqual([name, null]);
     }
+  });
+
+  /**
+   * Every row the engine's own option builders give three wallets: one holding only STX, one holding only USDCx and
+   * one holding nothing. Between them: a pair with one side held, a pair with neither, a single coin a swap away, and
+   * a row for a coin not held from each of Zest, Hermetica, Granite and HODLMM.
+   */
+  const USDCX = "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx::usdcx-token";
+  const PRICES = { usd: { sbtc: 48539, stx: 0.218683, usdcx: 0.999707, usdh: 0.987576, ststx: 0.261578, zest: 0.0905, leo: 0.0001 }, unread: {}, sources: [] };
+  const POOLS = { data: [
+    { poolId: "dlmm_1", apr24h: 16.62, tvlUsd: 192157, volumeUsd1d: 285000, poolStatus: true },
+    { poolId: "dlmm_3", apr24h: 7.92, tvlUsd: 1091857, volumeUsd1d: 90000, poolStatus: true },
+    { poolId: "dlmm_6", apr24h: 15.94, tvlUsd: 60221, volumeUsd1d: 40000, poolStatus: true },
+  ] };
+  /** The third entry is true for a wallet whose sBTC is supplied on Zest: held, and not in the wallet. */
+  const wallets: [string, { stx: { balance: string; locked: string }; fungible_tokens: Record<string, unknown> }, boolean][] = [
+    ["only STX", { stx: { balance: "40000000", locked: "0" }, fungible_tokens: {} }, false],
+    ["only USDCx", { stx: { balance: "0", locked: "0" }, fungible_tokens: { [USDCX]: { balance: "50000000" } } }, false],
+    ["nothing", { stx: { balance: "0", locked: "0" }, fungible_tokens: {} }, false],
+    ["sBTC supplied on Zest, none in the wallet", { stx: { balance: "0", locked: "0" }, fungible_tokens: {} }, true],
+    ["STX all locked in stacking", { stx: { balance: "40000000", locked: "40000000" }, fungible_tokens: {} }, false],
+  ];
+  /**
+   * Said of a person and not of their wallet. The engine sees only what is free in the wallet, so "you hold none" is
+   * false for sBTC supplied on Zest or sitting in a pool, and for STX locked in stacking.
+   */
+  const HOLDS = /You hold no|You hold none|You do not hold|You hold neither/;
+  /** Sections 4 and 5 of a report: the options and the verdict. */
+  const optionsAndVerdict = (report: string) => report.slice(report.indexOf("## 4. Yield Options"), report.indexOf("## 6. Break Prices"));
+  type Row = { tier: string; protocol: string; pool: string; sides: string; note: string; swap_cost_note: string | null; ytg_profitable: boolean | null };
+
+  async function built(body: (typeof wallets)[number][1], suppliedOnZest = false) {
+    const wallet = engine.walletRead(body, PRICES) as Record<string, unknown>;
+    // As the scan does: options are sized from what can move, so STX locked in stacking is taken out first.
+    const free = engine.withoutLockedStx(wallet.balances, BigInt(body.stx.locked), PRICES.usd.stx);
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json(POOLS)) as unknown as typeof fetch;
+    try {
+      const got = await engine.getYieldOptions(free, wallet.prices,
+        { has_position: false, detail: "", accepted_token: "aeUSDC", supply_apy_pct: 3, supply_rate_read: true, utilization_pct: 50, borrow_apr_pct: 5 },
+        { has_position: false, detail: "", susdh_balance: 0, exchange_rate: 1.28, apy_estimate_pct: 5, cooldown_seconds: 604800, staking_enabled: true },
+        { has_position: suppliedOnZest, state: suppliedOnZest ? "held" : "none", detail: "", supply_apy_pct: 4, utilization_pct: 50, other_rates: { STX: { supply_apy_pct: 3, utilization_pct: 40 }, USDCx: { supply_apy_pct: 5, utilization_pct: 60 } } });
+      expect(got.ratesUnread).toEqual([]);
+      return { wallet, options: got.options as Row[] };
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
+  const scanOf = (wallet: Record<string, unknown>, options: Row[]) => ({
+    ...scan(false), available: wallet.available, balances: wallet.balances, prices: wallet.prices, options,
+    best_move: engine.scanHeadline({ options, walletUsd: 10, idleCapital: 10, outOfRange: [], ratesUnread: [], balancesAvailable: true, unavailable: [], unpriced: [] }),
+  });
+
+  test("the engine's own rows for a swap away and for a coin not held say what the pool takes and what the wallet holds, on every reading, and tell nobody to swap, get, deposit or stake", async () => {
+    const kinds = new Set<string>();
+    const said: Record<string, string> = {};
+    for (const [who, body, suppliedOnZest] of wallets) {
+      const { wallet, options } = await built(body, suppliedOnZest);
+      for (const o of options) {
+        kinds.add(`${o.tier} ${o.protocol} ${o.sides}`);
+        said[`${who}: ${o.protocol} ${o.pool}`] = `${o.swap_cost_note ?? "-"} | ${o.note}`;
+        // What SmartX is handed: the option itself, and the headline it would carry if it were ranked first.
+        const words = `${o.swap_cost_note ?? ""} ${o.note} ${engine.verdictLine(o, 0.01)}`;
+        expect([who, o.pool, PUSH.exec(words)?.[0] ?? null]).toEqual([who, o.pool, null]);
+        expect([who, o.pool, HOLDS.exec(words)?.[0] ?? null]).toEqual([who, o.pool, null]);
+      }
+      const s = scanOf(wallet, options);
+      expect([who, PUSH.exec(s.best_move.recommendation)?.[0] ?? null]).toEqual([who, null]);
+      expect([who, HOLDS.exec(s.best_move.recommendation)?.[0] ?? null]).toEqual([who, null]);
+      for (const [name, reads] of reserves) {
+        const report: string = engine.renderReport(s, await engine.checkReserve(reads()), guardian);
+        expect([who, name, PUSH.exec(report)?.[0] ?? null]).toEqual([who, name, null]);
+        expect([who, name, HOLDS.exec(optionsAndVerdict(report))?.[0] ?? null]).toEqual([who, name, null]);
+        expect(optionsAndVerdict(report), `${who}, ${name}`).toContain("## 5. Verdict");
+        if (options.some((o) => o.tier === "swap_first")) expect(report, `${who}, ${name}`).toContain("### Needs a swap from what you hold\n| # | Protocol |");
+        if (options.some((o) => o.tier === "acquire_to_unlock")) expect(report, `${who}, ${name}`).toContain("### Needs a coin that is not free in your wallet\n| Protocol | Pool | Token needed | APY | Note |");
+        if (options.some((o) => o.tier === "swap_first" && o.sides !== "single")) expect(report, `${who}, ${name}`).toContain("That takes both sides: a one sided deposit sits outside the active bin");
+      }
+    }
+    // Every kind was really built, so none of the above passed on an empty list.
+    for (const kind of [
+      "swap_first HODLMM one", "swap_first HODLMM neither", "swap_first Hermetica single", "swap_first Granite single",
+      "acquire_to_unlock Zest single", "acquire_to_unlock Hermetica single", "acquire_to_unlock Granite single", "acquire_to_unlock HODLMM neither",
+    ]) expect([kind, kinds.has(kind)]).toEqual([kind, true]);
+    // The words themselves, one of each kind.
+    expect(said["only STX: HODLMM STX-USDCx-10bps"]).toStartWith("The wallet has STX free, and no USDCx: the pool takes both at the active bin | Fee-based LP.");
+    expect(said["only STX: HODLMM sBTC-USDCx-10bps"]).toStartWith("Neither sBTC nor USDCx is free in the wallet: the pool takes both at the active bin | Fee-based LP.");
+    expect(said["only USDCx: Hermetica USDh Staking (sUSDh)"]).toBe("USDCx -> USDh on Bitflow (~0.1-0.3% fee + gas) | Takes USDh, staked into sUSDh. The wallet has USDCx free, and no USDh. Unstaking waits 7 days for this wallet, read from Hermetica.");
+    expect(said["only USDCx: Granite aeUSDC Lending LP"]).toBe("USDCx -> aeUSDC on Bitflow (~0.01% fee, stablecoin pair) | Takes aeUSDC. The wallet has USDCx free, and no aeUSDC.");
+    expect(said["nothing: Zest sBTC Supply (v2)"]).toBe("- | Takes sBTC: none free in the wallet.");
+    expect(said["nothing: Zest STX Supply (v2)"]).toBe("- | Takes STX: none free in the wallet.");
+    expect(said["only USDCx: HODLMM STX-USDCx-10bps"]).toStartWith("The wallet has USDCx free, and no STX: the pool takes both at the active bin | Fee-based LP.");
+    expect(said["nothing: Hermetica USDh Staking (sUSDh)"]).toBe("- | Takes USDh: none free in the wallet. Unstaking waits 7 days for this wallet, read from Hermetica.");
+    expect(said["nothing: Granite aeUSDC Lending LP"]).toBe("- | Takes aeUSDC: none free in the wallet.");
+    // The two wallets that hold a coin the engine cannot see in the wallet: the row is about the wallet, and true.
+    expect(said["sBTC supplied on Zest, none in the wallet: Zest sBTC Supply (v2)"]).toBe("- | Takes sBTC: none free in the wallet.");
+    expect(said["STX all locked in stacking: Zest STX Supply (v2)"]).toBe("- | Takes STX: none free in the wallet.");
+  });
+
+  test("the headline for an option a swap away ends on what the wallet holds, and the fee verdict states the ratio and no more", async () => {
+    const { options } = await built(wallets[1][1]);
+    const pick = (protocol: string, sides: string) => options.find((o) => o.tier === "swap_first" && o.protocol === protocol && o.sides === sides)!;
+    expect(engine.verdictLine(pick("Hermetica", "single"), 0.01)).toEndWith(", about $0.01/day once you hold USDh. None is free in the wallet.");
+    expect(engine.verdictLine(pick("HODLMM", "one"), 0.01)).toEndWith(", about $0.01/day once both sides are in the pool. One side is free in the wallet.");
+    expect(engine.verdictLine(pick("HODLMM", "neither"), 0.01)).toEndWith(", about $0.01/day once both sides are in the pool. Neither side is free in the wallet.");
+    const { wallet } = await built(wallets[1][1]);
+    const reserve = await engine.checkReserve(io(holding(0.9)).io);
+    const verdict = (flags: (boolean | null)[]) => {
+      const rows = flags.map((f) => ({ ...pick("Granite", "single"), ytg_profitable: f }));
+      return (engine.renderReport(scanOf(wallet, rows), reserve, guardian) as string).split("\n").filter((l) => l.startsWith("**YTG verdict:**") || / could not be weighed /.test(l));
+    };
+    expect(verdict([true, true])).toEqual(["**YTG verdict:** On all 2 options a week of yield is more than 3x the entry fee."]);
+    expect(verdict([true])).toEqual(["**YTG verdict:** On the one option a week of yield is more than 3x the entry fee."]);
+    expect(verdict([true, false, false])).toEqual(["**YTG verdict:** On 1 option a week of yield is more than 3x the entry fee, on 2 the entry fee is large next to a week of yield."]);
+    expect(verdict([false, null])).toEqual(["**YTG verdict:** On every option the entry fee is large next to a week of yield.", "1 option could not be weighed against the entry fee: a price did not come back this run."]);
   });
 });

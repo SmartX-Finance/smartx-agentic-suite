@@ -1519,7 +1519,7 @@ async function scoutWallet(wallet: string): Promise<ScoutResult> {
   // -- Yield options (3-tier) -------------------------------------------------
   // Sized from what can move: STX locked in stacking cannot until it unlocks.
   const free = withoutLockedStx(balances, stxLockedMicro, prices.stx);
-  // No balance read, no option: every one would be sized from amounts nobody read, and "Need sBTC" told to a wallet
+  // No balance read, no option: every one would be sized from amounts nobody read, and "none free in the wallet" told to a wallet
   // that may hold it is a false statement about their money.
   const { options, sources: optSrc, ratesUnread } = balancesAvailable
     ? await getYieldOptions(free, prices, granite.position, hermetica.position, zest.position)
@@ -2388,7 +2388,7 @@ export function bestMove(options: YieldOption[]): {
  *
  * Only when a paired pool is actually in it. That table also carries Hermetica
  * staking and Granite lending, which have no pair and no active bin, and the
- * sentence was printed over those too. Exported because `renderReport` is not, so
+ * sentence was printed over those too. Exported when `renderReport` was not, so
  * making the sentence unconditional again was invisible to the whole suite.
  */
 export function swapTableNeedsPairNote(rows: YieldOption[]): boolean {
@@ -2418,12 +2418,12 @@ export function verdictLine(o: YieldOption, dailyUsd: number | null): string {
   const about = dailyUsd === null ? "" : `, about $${dailyUsd}/day`;
   if (o.tier !== "swap_first") return dailyUsd === null ? `${head} (daily yield unknown: a price did not come back).` : `${head} (~$${dailyUsd}/day).`;
   if (o.sides === "single") {
-    return `${head}${about} once you hold ${o.token_needed}. You do not hold it yet, so a swap comes first.`;
+    return `${head}${about} once you hold ${o.token_needed}. None is free in the wallet.`;
   }
   if (o.sides === "one") {
-    return `${head}${about} once both sides are in the pool. You hold one side, so swapping part of it comes first.`;
+    return `${head}${about} once both sides are in the pool. One side is free in the wallet.`;
   }
-  return `${head}${about} once both sides are in the pool. You hold neither side, so swapping into both comes first.`;
+  return `${head}${about} once both sides are in the pool. Neither side is free in the wallet.`;
 }
 
 /**
@@ -2437,6 +2437,10 @@ export function verdictLine(o: YieldOption, dailyUsd: number | null): string {
  */
 export type OptionSides = "both" | "one" | "neither" | "single";
 
+/**
+ * The notes below say what is FREE IN THE WALLET, never what a person holds. The engine sizes options from the wallet
+ * alone, less STX locked in stacking: sBTC supplied on Zest or sitting in a pool is held, and is not seen here.
+ */
 export function sizeHodlmmOption(
   /** Dollar values. Null when a coin held has no price: the size is then null too, never one sized from $0. */
   xUsd: number | null, yUsd: number | null, totalUsd: number | null, xSymbol: string, ySymbol: string,
@@ -2448,7 +2452,7 @@ export function sizeHodlmmOption(
    * Deciding readiness from `usd` was a regression: `usd` is `amount * price`
    * rounded to two decimals, so a failed price read makes a real holding look
    * absent, and a holding worth under half a cent does too. A wallet holding both
-   * sides was then told "You hold one side, so swapping part of it comes first",
+   * sides was then told "You hold one side, so swapping part of it comes first" (the words of that day),
    * which is a false statement about their own wallet, and it advised swapping
    * money that did not need swapping. The old code read amounts; this restores
    * that and keeps the dollar values for sizing.
@@ -2480,7 +2484,7 @@ export function sizeHodlmmOption(
     return {
       tier: "swap_first",
       capUsd: heldUsd === null ? null : Math.max(xUsd ?? 0, yUsd ?? 0),
-      swapNote: `Swap part of your ${held} to ${needed} on Bitflow, then deposit both at the active bin`,
+      swapNote: `The wallet has ${held} free, and no ${needed}: the pool takes both at the active bin`,
       sides: "one",
     };
   }
@@ -2496,7 +2500,7 @@ export function sizeHodlmmOption(
     return {
       tier: "swap_first",
       capUsd: totalUsd,
-      swapNote: `Swap into ${xSymbol} and ${ySymbol} on Bitflow, then deposit both at the active bin`,
+      swapNote: `Neither ${xSymbol} nor ${ySymbol} is free in the wallet: the pool takes both at the active bin`,
       sides: "neither",
     };
   }
@@ -2530,7 +2534,7 @@ export function zestYieldOptions(balances: WalletBalances, zest: ZestPosition): 
     // A coin the wallet does not hold still gets its row, as sBTC does, so a deposit of it is
     // refused for the true reason (no balance) and never as "the rate could not be read".
     if (!held || !(held.amount > 0)) {
-      others.push({ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Zest", pool: `${symbol} Supply (v2)`, token_needed: symbol, apy_pct: r.supply_apy_pct, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.03, swap_cost_note: null, note: `Need ${symbol}.`, ytg_ratio: 0, ytg_profitable: false });
+      others.push({ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Zest", pool: `${symbol} Supply (v2)`, token_needed: symbol, apy_pct: r.supply_apy_pct, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.03, swap_cost_note: null, note: `Takes ${symbol}: none free in the wallet.`, ytg_ratio: 0, ytg_profitable: false });
       continue;
     }
     const d = dailyYieldUsd(held.usd, r.supply_apy_pct);
@@ -2543,7 +2547,7 @@ export function zestYieldOptions(balances: WalletBalances, zest: ZestPosition): 
     const d = dailyYieldUsd(balances.sbtc.usd, supplyApy);
     return [{ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Zest", pool: "sBTC Supply (v2)", token_needed: "sBTC", apy_pct: supplyApy, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.03, swap_cost_note: null, note: supplyApy > 0 ? `Lending, ${round(utilPct, 1)}% utilization.` : `0% utilization, APY rises when borrowers arrive.`, ytg_ratio: 0, ytg_profitable: false }, ...others];
   }
-  return [{ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Zest", pool: "sBTC Supply (v2)", token_needed: "sBTC", apy_pct: supplyApy, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.03, swap_cost_note: null, note: `Need sBTC. Get via: Bitflow swap or sBTC bridge.`, ytg_ratio: 0, ytg_profitable: false }, ...others];
+  return [{ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Zest", pool: "sBTC Supply (v2)", token_needed: "sBTC", apy_pct: supplyApy, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.03, swap_cost_note: null, note: `Takes sBTC: none free in the wallet.`, ytg_ratio: 0, ytg_profitable: false }, ...others];
 }
 
 /** The Hermetica staking options for this wallet, from the rate the scout read. */
@@ -2556,7 +2560,7 @@ export function hermeticaYieldOptions(balances: WalletBalances, hermetica: Herme
     const wait = hermeticaWaitText(hermetica.cooldown_seconds);
     if (balances.usdh.amount > 0) {
       const d = dailyUsd(balances.usdh.usd, apy);
-      options.push({ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.02, swap_cost_note: null, note: `Stake USDh -> sUSDh. Rate: ${hermetica.exchange_rate} USDh/sUSDh. ${wait}`, ytg_ratio: 0, ytg_profitable: false });
+      options.push({ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.02, swap_cost_note: null, note: `Staking turns USDh into sUSDh. Rate: ${hermetica.exchange_rate} USDh/sUSDh. ${wait}`, ytg_ratio: 0, ytg_profitable: false });
     } else if (balances.usdcx.amount > 0) {
       // Swap path available: USDCx is the only coin with a single pool route to USDh
       // (the USDh/USDCx pool). An sBTC holder used to be told to swap sBTC to USDh, a
@@ -2564,9 +2568,9 @@ export function hermeticaYieldOptions(balances: WalletBalances, hermetica: Herme
       const swapFrom = "USDCx";
       const cap = balances.usdcx.usd;
       const d = dailyUsd(cap, apy);
-      options.push({ sides: "single" as OptionSides, tier: "swap_first", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.1, swap_cost_note: `Swap ${swapFrom} -> USDh on Bitflow (~0.1-0.3% fee + gas)`, note: `Then stake USDh -> sUSDh. ${wait}`, ytg_ratio: 0, ytg_profitable: false });
+      options.push({ sides: "single" as OptionSides, tier: "swap_first", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.1, swap_cost_note: `${swapFrom} -> USDh on Bitflow (~0.1-0.3% fee + gas)`, note: `Takes USDh, staked into sUSDh. The wallet has ${swapFrom} free, and no USDh. ${wait}`, ytg_ratio: 0, ytg_profitable: false });
     } else {
-      options.push({ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.02, swap_cost_note: null, note: `Need USDh. Get via: a Bitflow swap from USDCx (the one pool that holds USDh), or acquire USDh directly. ${wait}`, ytg_ratio: 0, ytg_profitable: false });
+      options.push({ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: apy, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.02, swap_cost_note: null, note: `Takes USDh: none free in the wallet. ${wait}`, ytg_ratio: 0, ytg_profitable: false });
     }
   }
   return options;
@@ -2623,9 +2627,9 @@ export async function getYieldOptions(
       options.push({ sides: "single" as OptionSides, tier: "deploy_now", protocol: "Granite", pool: "aeUSDC Lending LP", token_needed: "aeUSDC", apy_pct: granite.supply_apy_pct, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.05, swap_cost_note: null, note: `Lending, ${granite.utilization_pct}% util, ${granite.borrow_apr_pct}% borrow APR.`, ytg_ratio: 0, ytg_profitable: false });
     } else if (balances.usdcx.amount > 0) {
       const d = dailyUsd(balances.usdcx.usd, granite.supply_apy_pct);
-      options.push({ sides: "single" as OptionSides, tier: "swap_first", protocol: "Granite", pool: "aeUSDC Lending LP", token_needed: "aeUSDC", apy_pct: granite.supply_apy_pct, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.1, swap_cost_note: "Swap USDCx -> aeUSDC on Bitflow (~0.01% fee, stablecoin pair)", note: `Then deposit aeUSDC to Granite LP.`, ytg_ratio: 0, ytg_profitable: false });
+      options.push({ sides: "single" as OptionSides, tier: "swap_first", protocol: "Granite", pool: "aeUSDC Lending LP", token_needed: "aeUSDC", apy_pct: granite.supply_apy_pct, daily_usd: d, monthly_usd: monthlyOf(d), gas_to_enter_stx: 0.1, swap_cost_note: "USDCx -> aeUSDC on Bitflow (~0.01% fee, stablecoin pair)", note: `Takes aeUSDC. The wallet has USDCx free, and no aeUSDC.`, ytg_ratio: 0, ytg_profitable: false });
     } else {
-      options.push({ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Granite", pool: "aeUSDC Lending LP", token_needed: "aeUSDC", apy_pct: granite.supply_apy_pct, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.05, swap_cost_note: null, note: `Need aeUSDC. Get via: Bitflow swap or bridge from Ethereum USDC.`, ytg_ratio: 0, ytg_profitable: false });
+      options.push({ sides: "single" as OptionSides, tier: "acquire_to_unlock", protocol: "Granite", pool: "aeUSDC Lending LP", token_needed: "aeUSDC", apy_pct: granite.supply_apy_pct, daily_usd: 0, monthly_usd: 0, gas_to_enter_stx: 0.05, swap_cost_note: null, note: `Takes aeUSDC: none free in the wallet.`, ytg_ratio: 0, ytg_profitable: false });
     }
   }
 
@@ -6406,11 +6410,11 @@ export function renderReport(scout: ScoutResult, reserve: ReserveResult, guardia
   L.push("");
   // The three tiers are sorted by what the wallet holds, so a failed balance read
   // sorts every option as though the wallet were empty and pushes real, already
-  // fundable moves into "acquire to unlock". The APYs below are still live market
+  // fundable moves into the acquire_to_unlock tier. The APYs below are still live market
   // reads and worth showing; which tier each one landed in is not trustworthy
   // this run, and saying so beats quietly presenting a mis-sorted table.
   if (!avail.balances) {
-    L.push("> **The wallet read failed, so these are sorted against an unknown balance.** The APY figures are live. Which tier an option landed in is not: an option you could fund today may be listed under \"acquire to unlock\" because this run could not see what you hold.");
+    L.push("> **The wallet read failed, so these are sorted against an unknown balance.** The APY figures are live. Which tier an option landed in is not: an option for a coin you hold may be listed under \"Needs a coin that is not free in your wallet\" because this run could not see what you hold.");
     L.push("");
   }
 
@@ -6435,7 +6439,7 @@ export function renderReport(scout: ScoutResult, reserve: ReserveResult, guardia
   }
 
   if (swapFirst.length > 0) {
-    L.push("### Swap first, then deploy");
+    L.push("### Needs a swap from what you hold");
     L.push("| # | Protocol | Pool | Token | APY | YTG | Gates | Swap | Note |");
     L.push("|---|----------|------|-------|----:|----:|-------|------|------|");
     swapFirst.forEach((o, i) => {
@@ -6446,14 +6450,14 @@ export function renderReport(scout: ScoutResult, reserve: ReserveResult, guardia
       // Conditional, because this table also holds Hermetica staking and Granite
       // lending, which have no pair and no active bin. The sentence was printed
       // over those too.
-      L.push("_For the paired pools above, the APY is what a position at the active bin earns. Getting there needs both sides, which is what the swap is for: a one sided deposit sits outside the active bin and earns nothing until price reaches it._");
+      L.push("_For the paired pools above, the APY is what a position at the active bin earns. That takes both sides: a one sided deposit sits outside the active bin and earns nothing until price reaches it._");
     }
     L.push("");
   }
 
   if (acquire.length > 0) {
-    L.push("### Acquire to unlock");
-    L.push("| Protocol | Pool | Token needed | APY | How to get |");
+    L.push("### Needs a coin that is not free in your wallet");
+    L.push("| Protocol | Pool | Token needed | APY | Note |");
     L.push("|----------|------|-------------|----:|------------|");
     acquire.forEach(o => {
       L.push(`| ${o.protocol} | ${o.pool} | ${o.token_needed} | ${o.apy_pct}% | ${o.note} |`);
@@ -6470,11 +6474,11 @@ export function renderReport(scout: ScoutResult, reserve: ReserveResult, guardia
   const unprofitable = scout.options.filter(o => o.ytg_profitable === false && o.tier !== "acquire_to_unlock");
   const unweighed = scout.options.filter(o => o.ytg_profitable === null && o.tier !== "acquire_to_unlock");
   if (profitable.length > 0 && unprofitable.length > 0) {
-    L.push(`**YTG verdict:** ${profitable.length} option${profitable.length > 1 ? "s" : ""} profitable (yield > 3x gas), ${unprofitable.length} where the entry fee is large next to a week of yield.`);
+    L.push(`**YTG verdict:** On ${profitable.length} option${profitable.length > 1 ? "s" : ""} a week of yield is more than 3x the entry fee, on ${unprofitable.length} the entry fee is large next to a week of yield.`);
   } else if (profitable.length > 0) {
-    L.push(`**YTG verdict:** All ${profitable.length} options are profitable, gas cost is negligible relative to yield.`);
+    L.push(`**YTG verdict:** On ${profitable.length === 1 ? "the one option" : `all ${profitable.length} options`} a week of yield is more than 3x the entry fee.`);
   } else if (unprofitable.length > 0) {
-    L.push(`**YTG verdict:** On every option the entry fee is large next to a week of yield. Worth doing only if you plan to stay in. Your money, your call.`);
+    L.push(`**YTG verdict:** On every option the entry fee is large next to a week of yield.`);
   }
   if (unweighed.length > 0) {
     L.push(`${unweighed.length} option${unweighed.length > 1 ? "s" : ""} could not be weighed against the entry fee: a price did not come back this run.`);

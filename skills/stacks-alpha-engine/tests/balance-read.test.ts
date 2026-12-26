@@ -98,7 +98,7 @@ describe("what MB is handed when the balance read fails", () => {
     const out = engine.publishScan(scanFrom(read));
     for (const k of COINS) expect(out.balances[k]).toMatchObject({ amount: null, usd: null, atomic: null });
     // Nothing sized from it is handed on either, whatever reached the projection.
-    const sized = engine.publishScan(scanFrom(read, [{ tier: "acquire_to_unlock", protocol: "Zest", pool: "sBTC Supply (v2)", token_needed: "sBTC", note: "Need sBTC." }]));
+    const sized = engine.publishScan(scanFrom(read, [{ tier: "acquire_to_unlock", protocol: "Zest", pool: "sBTC Supply (v2)", token_needed: "sBTC", note: "Takes sBTC: none free in the wallet." }]));
     expect(sized.options).toEqual([]);
   });
 
@@ -290,8 +290,8 @@ describe("the scan as a whole", () => {
       expect(j.scout.best_move.idle_capital_usd).toBeNull();
       expect(j.scout.best_move.recommendation).toMatch(/Could not read your wallet balances/);
       expect(j.rendered_report).toMatch(/\| sBTC +\| unknown/);
-      // No option table at all: each would be sized from amounts nobody read ("Need sBTC" to a wallet that may hold it).
-      expect(j.rendered_report).not.toMatch(/### With what you already hold|### You can deploy now|### Swap first|### Acquire to unlock|Need sBTC/);
+      // No option table at all: each would be sized from amounts nobody read ("none free in the wallet" to a wallet that may hold it).
+      expect(j.rendered_report).not.toMatch(/### With what you already hold|### Needs a swap from what you hold|### Needs a coin that is not free in your wallet|free in the wallet|### You can deploy now|### Swap first|### Acquire to unlock|Need sBTC/);
     }, 120_000);
   }
 });

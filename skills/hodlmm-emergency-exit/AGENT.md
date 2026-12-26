@@ -56,7 +56,7 @@ Refuse to output executable MCP commands if ANY of the following are true:
 3. **No position found**: nothing to withdraw
 4. **Invalid wallet address**: does not match STX address pattern
 
-In all refusal cases, `status: "blocked"` is returned with `refusal_reasons` listing every gate that failed.
+The first two, on an EXIT with a position, return `status: "blocked"` with `refusal_reasons` listing every gate that failed. No position returns `status: "success"` with no commands, and an invalid address returns `status: "error"`.
 
 ---
 

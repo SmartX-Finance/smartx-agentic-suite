@@ -25,7 +25,7 @@ It evaluates the same dimensions as hodlmm-bin-guardian and sbtc-proof-of-reserv
 |---|---|
 | All GREEN | **REBALANCE**: safe to move |
 | Reserve YELLOW | **BLOCKED**: waits until the reserve reads GREEN, as the engine's rebalance does; `retry_after` is an hour ahead |
-| Any RED | **BLOCKED**: specific reason provided |
+| Out of range, reserve RED | **BLOCKED**: specific reason provided (with no position, or in range, the answer is IN_RANGE) |
 | Any ERROR | **DEGRADED**: fix data sources first |
 | Bins in range | **IN_RANGE**, no rebalance needed |
 | Out of range, a pool gate fails (TVL or volume under $10,000, slippage over 0.5%) | **BLOCKED**: out of range, rebalance not advised, with the gate named |

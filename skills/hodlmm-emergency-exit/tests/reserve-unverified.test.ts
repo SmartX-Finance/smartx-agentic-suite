@@ -118,7 +118,7 @@ async function exitFor(position: Position, reserve: () => Promise<unknown>, outS
   if (outSinceHoursAgo !== null) {
     writeFileSync(STATE, JSON.stringify({
       last_exit_at: null, last_exit_reason: null, last_exit_pool: null, total_exits: 0,
-      out_of_range_since: new Date(Date.now() - outSinceHoursAgo * 3_600_000).toISOString(),
+      out_of_range_since: { [`${WALLET}/dlmm_1`]: new Date(Date.now() - outSinceHoursAgo * 3_600_000).toISOString() },
     }));
   }
   const restore = stub(position);

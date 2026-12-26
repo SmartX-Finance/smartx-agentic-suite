@@ -1109,13 +1109,13 @@ console.log("BA sizeHodlmmOption");
   // describe money the person does not receive.
   check("BA one side held is swap_first, not deploy_now", r.tier === "swap_first", r.tier);
   check("BA one side keeps its full value", r.capUsd === 100, String(r.capUsd));
-  check("BA one side names what to swap into", (r.swapNote ?? "").includes("STX to USDCx"), String(r.swapNote));
+  check("BA one side names the coin held and the coin missing", (r.swapNote ?? "").startsWith("The wallet has STX free, and no USDCx:"), String(r.swapNote));
 }
 
 {
   const r = sizeHodlmmOption(0, 60, 60, "STX", "USDCx", 0, 60);
   check("BA the other side held is also swap_first", r.tier === "swap_first", r.tier);
-  check("BA the other side names the reverse swap", (r.swapNote ?? "").includes("USDCx to STX"), String(r.swapNote));
+  check("BA the other side names them the other way round", (r.swapNote ?? "").startsWith("The wallet has USDCx free, and no STX:"), String(r.swapNote));
 }
 
 {
@@ -1199,18 +1199,18 @@ const opt = (o: any) => o as any;
   // wallet holding neither side that it held one, and promised "both sides in the
   // pool" for products that have no pair.
   const one = verdictLine(opt({ protocol: "HODLMM", pool: "STX-USDCx", token_needed: "STX/USDCx", apy_pct: 600, tier: "swap_first", sides: "one" }), 0.06);
-  check("BD holding one side says so", one.includes("You hold one side"), one);
+  check("BD holding one side says so", one.includes("One side is free in the wallet"), one);
 
   const neither = verdictLine(opt({ protocol: "HODLMM", pool: "sBTC-USDCx", token_needed: "sBTC/USDCx", apy_pct: 600, tier: "swap_first", sides: "neither" }), 0.24);
-  check("BD holding neither side says THAT", neither.includes("You hold neither side"), neither);
-  check("BD and never claims they hold one", !neither.includes("You hold one side"), neither);
+  check("BD holding neither side says THAT", neither.includes("Neither side is free in the wallet"), neither);
+  check("BD and never claims they hold one", !neither.includes("One side is free"), neither);
 
   const single = verdictLine(opt({ protocol: "Hermetica", pool: "USDh Staking (sUSDh)", token_needed: "USDh", apy_pct: 5, tier: "swap_first", sides: "single" }), 0.0137);
   check("BD a single asset product never mentions both sides", !single.includes("both sides"), single);
   check("BD and names the token it needs", single.includes("USDh"), single);
 
   const now = verdictLine(opt({ protocol: "Zest", pool: "sBTC Supply", token_needed: "sBTC", apy_pct: 4, tier: "deploy_now", sides: "single" }), 0.01);
-  check("BD a deploy_now option needs no swap sentence", !now.includes("comes first"), now);
+  check("BD a deploy_now option carries no sentence about what is not held", !/once |free in the wallet|You hold|You do not hold|comes first/.test(now), now);
 }
 
 {
@@ -1244,7 +1244,7 @@ console.log("BE the wiring, not just the decisions");
   const built2 = opt({ protocol: "HODLMM", pool: "STX-USDCx", token_needed: "STX/USDCx",
                        apy_pct: 600, daily_usd: 1, tier: oneSided.tier, sides: oneSided.sides });
   check("BE a one sided wallet is told it holds one side",
-    verdictLine(built2, 1).includes("You hold one side"), verdictLine(built2, 1));
+    verdictLine(built2, 1).includes("One side is free in the wallet"), verdictLine(built2, 1));
 }
 
 {

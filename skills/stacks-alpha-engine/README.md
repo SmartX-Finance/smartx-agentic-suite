@@ -38,11 +38,11 @@ Every yield option gets a YTG ratio: `7-day projected yield / gas cost`. Below 3
 
 ### 3-tier yield mapping
 
-| Tier | Description | Example |
+| Tier (`tier` in the JSON) | The report lists it under | Example |
 |------|-------------|---------|
-| Deploy Now | Hold the token, one tx | sBTC -> Zest supply |
-| Swap First | Bitflow swap, then deploy | USDCx -> USDh -> Hermetica stake |
-| Acquire to Unlock | Don't have the token | Need aeUSDC for Granite LP |
+| `deploy_now` | "With what you already hold": the coin, or both coins, the option takes is free in the wallet | sBTC, for Zest supply |
+| `swap_first` | "Needs a swap from what you hold": the wallet has a coin free that Bitflow trades for the one it takes | USDCx, for Hermetica's USDh stake |
+| `acquire_to_unlock` | "Needs a coin that is not free in your wallet": nothing it takes is free in the wallet | aeUSDC, for Granite LP |
 
 ## Why agents need it
 
@@ -194,9 +194,9 @@ Every yield option gets a YTG ratio: `7-day projected yield / gas cost in USD`. 
 
 | Tier | Description | Example |
 |------|-------------|---------|
-| Deploy Now | You hold the token, one tx | sBTC -> HODLMM 10bps (YTG: 42x) |
-| Swap First | Need a Bitflow swap, then deploy | USDCx -> swap -> USDh -> Hermetica |
-| Acquire to Unlock | Don't have the token yet | Need aeUSDC for Granite LP |
+| Deploy Now | You hold the token, one tx | sBTC -> HODLMM 10bps (YTG: 42x) (original submission's wording; today the report lists this tier under "With what you already hold") |
+| Swap First | ~~Need a Bitflow swap, then deploy~~ (original submission only; today "Needs a swap from what you hold", and the row tells no one to swap or deploy) | USDCx -> swap -> USDh -> Hermetica |
+| Acquire to Unlock | Don't have the token yet | ~~Need aeUSDC for Granite LP~~ (original submission only; today "Needs a coin that is not free in your wallet", and the row says "Takes aeUSDC: none free in the wallet.") |
 
 ## Why agents need it
 
@@ -362,11 +362,11 @@ Wallet: SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY
 
 _YTG = Yield-to-Gas ratio (7d projected yield / gas cost to enter). Below 3x means the fee to enter is large next to a week of yield. It is shown so you can weigh it, and it does not stop you._
 
-### Swap first, then deploy
+### Swap first, then deploy   <- the original submission's heading; today: "### Needs a swap from what you hold"
 | # | Protocol | Pool | Token | APY | YTG | Swap | Note |
 |---|----------|------|-------|----:|----:|------|------|
-| 1 | Hermetica | USDh Staking (sUSDh) | USDh | ~7% | **~1x** | Swap USDCx -> USDh on Bitflow | Unstaking waits 7 days for this wallet, read from Hermetica. |
-| 2 | Granite | aeUSDC Lending LP | aeUSDC | 3% | **0.5x** | Swap USDCx -> aeUSDC | Unprofitable at current capital |
+| 1 | Hermetica | USDh Staking (sUSDh) | USDh | ~7% | **~1x** | Swap USDCx -> USDh on Bitflow (original submission's wording; today "USDCx -> USDh on Bitflow (~0.1-0.3% fee + gas)") | Unstaking waits 7 days for this wallet, read from Hermetica. |
+| 2 | Granite | aeUSDC Lending LP | aeUSDC | 3% | **0.5x** | Swap USDCx -> aeUSDC (original submission's wording; today "USDCx -> aeUSDC on Bitflow (~0.01% fee, stablecoin pair)") | Unprofitable at current capital (original submission's wording; today "Takes aeUSDC. The wallet has USDCx free, and no aeUSDC.") |
 
 ## 5. Verdict
 
@@ -474,7 +474,7 @@ Specialized agents providing services to other agents, with micropayments settli
 3. **Hermetica cooldown**: unstaking creates a claim. USDh available after this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address) via `silo-v1-1.withdraw(claim-id)`.
 4. **Non-atomic multi-step**: swap-then-deploy = 2 txs. Capital safe in wallet if tx 2 fails.
 5. **Signer rotation**: the signers' address holding < 50% of the supply is DATA_UNAVAILABLE (not false RED), unless the reserve is known to have reached it and left: that is RED with `reserve_left_address: true`, and no withdrawal is suggested on it.
-6. **Wallet with no DeFi tokens**: shows "acquire to unlock" tier with instructions for each token.
+6. **Wallet with no DeFi tokens**: ~~shows "acquire to unlock" tier with instructions for each token~~ (original submission only; today the report lists those options under "Needs a coin that is not free in your wallet", saying which coin each takes and that none is free in the wallet, with no instruction).
 7. **YTG never blocks**: low-capital wallets see most options flagged as poor value and may still deploy them. `--force` overrides the 0% APY refusal only, and is not needed for a low ratio.
 8. **Zest 0% APY**: correct: ~0 borrowed against ~650 BTC supplied. Live read, not hardcoded.
 
