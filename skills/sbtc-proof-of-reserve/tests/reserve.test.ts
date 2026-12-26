@@ -940,6 +940,20 @@ describe("an address holding under half: a loss when the reserve had reached it,
     expect([settling.hodlmm_signal, /Some is still there|the rest is gone/.test(settling.recommendation)]).toEqual(["YELLOW", false]);
   });
 
+  test("a list too long to read says the skill needs updating at the first page that shows it, whatever a later page would do", async () => {
+    const gone = history(tx(979_000, S, LIVE, 0));
+    // A later page that would fail cannot turn "needs updating" into "run the check again later": it is never asked for.
+    const long = [...Array.from({ length: 300 }, () => failedCall), signerChange(MINE, 978_900)];
+    const failing = at(0, 979_100, { txs: gone, changes: (skip) => (skip === 0 ? changesPage(long, 0) : { failed: "HTTP 503" }) });
+    const outgrown = await por.readReserve(failing.io);
+    expect([outgrown.verified, !outgrown.verified && outgrown.needs_update, failing.asked.filter((a) => a.startsWith("signer changes"))]).toEqual([false, true, ["signer changes"]]);
+    expect(por.auditFrom(outgrown, peg, null, null).recommendation).toEndWith("this skill needs updating. This is not a finding that sBTC is unbacked, and nothing here says to exit. Do not add HODLMM liquidity on this reading.");
+    // A list that passes 200 between two pages says so at the page that shows it.
+    const full = [...Array.from({ length: 198 }, () => failedCall), signerChange(MINE, 978_900), signerChange(OTHER, 978_500)];
+    const grew = await por.readReserve(at(0, 979_100, { txs: gone, changes: (skip) => changesPage(skip === 0 ? full : [failedCall, ...full], skip) }).io);
+    expect([grew.verified, !grew.verified && grew.needs_update, !grew.verified && /lists 201 transactions/.test(grew.why)]).toEqual([false, true, true]);
+  });
+
   test("failed calls ahead of the change that matters are read past, up to four pages of 50; more than that is said as what it is", async () => {
     const gone = history(tx(979_000, S, LIVE, 0));
     const wrong: string[] = [];
@@ -949,7 +963,8 @@ describe("an address holding under half: a loss when the reserve had reached it,
       const reading = await por.readReserve(io);
       const tag = `${failed} failed calls${wasBefore ? ", in charge before" : ""}`;
       const pages = asked.filter((a) => a.startsWith("signer changes")).length;
-      if (pages !== Math.min(4, Math.ceil(rows.length / 50))) wrong.push(`${tag}: ${pages} pages`);
+      // A list too long to read says so on its first page, so no later page is asked for.
+      if (pages !== (rows.length > 200 ? 1 : Math.ceil(rows.length / 50))) wrong.push(`${tag}: ${pages} pages`);
       const said = por.auditFrom(reading, peg, null, null).recommendation;
       if (rows.length > 200) {
         // The list only grows, so reading again can never succeed: said as that, and nobody is told to try later.

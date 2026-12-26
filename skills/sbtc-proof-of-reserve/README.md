@@ -49,7 +49,7 @@ This skill is part of the Micro Basilisk "Defense-in-Depth" strategy:
 |-------|------|--------|
 | `hodlmm-bin-guardian` | **Detect**: are bins in range? | Day 3 winner (bff-skills PR #39, merged; registry PR [aibtcdev/skills#265](https://github.com/aibtcdev/skills/pull/265)) |
 | `sbtc-proof-of-reserve` | **Assess**: is sBTC fully backed? | This PR (#97, Arc approved) |
-| `hodlmm-emergency-exit` | **Act**: remove liquidity when unsafe | PR #100 (Day 5 submission) |
+| `hodlmm-emergency-exit` | **Act**: prepare the withdrawal when the reserve is verified below its backing, or bins are out of range too long | PR #100 (Day 5 submission) |
 
 Together, these three skills form a complete autonomous LP protection pipeline: **detect → assess → act**. The emergency exit skill (PR #100) imports `runAudit()` from this skill to trigger withdrawals when the reserve signal is RED and the reserve was verified below its backing (a reserve only missing from its address is a warning there, not an exit).
 
@@ -144,7 +144,7 @@ Frontmatter manually verified against registry spec:
 - Read-only, no transactions submitted, no funds moved.
 - Mainnet only. All endpoints target Bitcoin and Stacks mainnet production infrastructure.
 - Returns `DATA_UNAVAILABLE` if the reserve cannot be verified, with the reason: never a false `GREEN`, and never a false `RED` or advice to exit either.
-- `status` field guaranteed to agree with `hodlmm_signal` via signal-floor clamp (v2 fix #1); only a verified `RED` is critical.
+- `status` field guaranteed to agree with `hodlmm_signal` via signal-floor clamp (v2 fix #1); only `RED` is critical, and either kind is. Critical means add nothing; only a reserve verified below its backing is advice to leave.
 - Prices are used only for the peg figure: core reserve ratio computed from on-chain data only.
 - A throttled answer (HTTP 429) is a failed read, said as one, never retried.
 

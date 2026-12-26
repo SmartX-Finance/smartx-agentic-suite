@@ -217,6 +217,8 @@ describe("a withdrawal settling is never an exit; a gap that outlasts the window
       if (r.decision !== want) wrong.push(`${tag}: ${r.decision}, want ${want} ("${said}")`);
       if (/verified below|covers only|exit hodlmm|hold position|not a reason to exit/i.test(said) || /not a finding that sBTC is short|explains? the gap|A withdrawal is settling/.test(said)) wrong.push(`${tag}: "${said}"`);
       if (!/YELLOW alone is not an exit\./.test(said)) wrong.push(`${tag}: the YELLOW rule is not said ("${said}")`);
+      // The rule comes before the reserve check's own words, which can run long.
+      if (!/\)\. YELLOW alone is not an exit\. Do not add liquidity while it reads YELLOW\. The reserve check says: /.test(said)) wrong.push(`${tag}: the YELLOW rule does not come first ("${said}")`);
       if (!says.test(said)) wrong.push(`${tag}: the reading is not said ("${said}")`);
       if (!/do not add liquidity/i.test(said)) wrong.push(`${tag}: does not say to hold off adding liquidity ("${said}")`);
       if (want === "EXIT" && !/grace/i.test(r.data.exit_reason ?? "")) wrong.push(`${tag}: an exit not said to be on range grounds ("${said}")`);

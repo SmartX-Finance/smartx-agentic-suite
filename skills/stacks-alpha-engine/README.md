@@ -21,7 +21,7 @@ stacks-alpha-engine
 
 Cross-protocol yield planner covering all 4 major Stacks DeFi protocols: Zest v2, Hermetica, Granite, and HODLMM. Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO), maps yield opportunities into 3 tiers with YTG (Yield-to-Gas) profitability ratios, verifies the sBTC reserve at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates plus the sBTC reserve, then builds deploy/withdraw/rebalance/migrate/emergency operations as unsigned instructions for the wallet holder to sign.
 
-Every write runs: **Scout -> Reserve -> Guardian -> Executor**. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
+Every write runs: **Scout -> Reserve -> Guardian -> Executor**. The single exception is `emergency`, which bypasses both gates deliberately, so the way out never depends on what the reserve check reads or on whether it can be read. That it runs is not advice to run it: Safety notes say which reading suggests it.
 
 ### Protocol coverage
 
@@ -93,7 +93,7 @@ withdraw zest                        # recover sBTC
 - **PoR DATA_UNAVAILABLE blocks every write that adds sBTC exposure**: says the reserve could not be verified and why, and suggests nothing; it is not a finding that sBTC is unbacked
 - **PoR YELLOW blocks every write that adds sBTC exposure** until the reserve recovers. A withdrawal still settling reads YELLOW, never RED: sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks as withdrawals still settling (blocks that pass while Stacks is stopped do not count)
 - **`withdraw` and `repay` go through on any PoR signal**: they only take sBTC exposure away
-- **Emergency bypasses BOTH the Guardian and PoR**, deliberately: it returns before either is reached, because a reserve failure is exactly when somebody needs to get out
+- **Emergency bypasses BOTH the Guardian and PoR**, deliberately: it returns before either is reached, so the way out never depends on what the reserve check reads. That it runs is not advice to run it: the two PoR lines above say when it is suggested
 - **Post-conditions on all call_contract writes**: prevents unexpected token transfers
 - **All write commands require `--confirm`**: dry-run preview without it
 - **YTG economics**: reports 7d yield against gas cost on every deploy. Informs, never blocks.
@@ -175,7 +175,7 @@ stacks-alpha-engine
 
 **One question:** "I hold sBTC, STX, USDCx, USDh, or aeUSDC, where should each be earning yield, is the move worth the gas, is the peg safe, and can you move it there?"
 
-No other skill answers all four across all 4 protocols. Stacks Alpha Engine scans **6 tokens** across **4 protocols** (Zest v2, Hermetica, Granite, HODLMM), maps yield opportunities into **3 tiers** (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios** on every option, verifies the sBTC reserve at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates plus the sBTC reserve, and reports Yield-to-Gas economics without blocking on them, then outputs executable transaction instructions. Every write runs: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
+No other skill answers all four across all 4 protocols. Stacks Alpha Engine scans **6 tokens** across **4 protocols** (Zest v2, Hermetica, Granite, HODLMM), maps yield opportunities into **3 tiers** (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios** on every option, verifies the sBTC reserve at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates plus the sBTC reserve, and reports Yield-to-Gas economics without blocking on them, then outputs executable transaction instructions. Every write runs: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately, so the way out never depends on what the reserve check reads or on whether it can be read. That it runs is not advice to run it: Safety notes say which reading suggests it.
 
 **YTG (Yield-to-Gas): the profit gate:**
 

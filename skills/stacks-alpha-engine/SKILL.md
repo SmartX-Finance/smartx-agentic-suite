@@ -15,7 +15,7 @@ metadata:
 
 ## What it does
 
-Cross-protocol yield planner covering **all 4 major Stacks DeFi protocols**: Zest v2, Hermetica, Granite, and HODLMM (Bitflow DLMM). Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO; each valued only at a price two live sources agree on, never pegged) across the wallet, reads positions and live yields from all 4 protocols, maps yield opportunities into 3 tiers (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios**, verifies sBTC reserve integrity at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates and reports Yield-to-Gas economics without blocking on them, then builds deploy/withdraw/rebalance/migrate/emergency operations as unsigned instructions for the wallet holder to sign. Every write runs a mandatory safety pipeline: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately so a position can be exited when the reserve check is failing.
+Cross-protocol yield planner covering **all 4 major Stacks DeFi protocols**: Zest v2, Hermetica, Granite, and HODLMM (Bitflow DLMM). Scans 9 tokens (sBTC, STX, USDCx, USDh, sUSDh, aeUSDC, and since 17 September 2026 stSTX, ZEST and LEO; each valued only at a price two live sources agree on, never pegged) across the wallet, reads positions and live yields from all 4 protocols, maps yield opportunities into 3 tiers (deploy now / swap first / acquire to unlock) with **YTG (Yield-to-Gas) profitability ratios**, verifies sBTC reserve integrity at the signers' own Bitcoin address, derived from the sBTC registry's current signer set, checks 5 market safety gates and reports Yield-to-Gas economics without blocking on them, then builds deploy/withdraw/rebalance/migrate/emergency operations as unsigned instructions for the wallet holder to sign. Every write runs a mandatory safety pipeline: Scout -> Reserve -> Guardian -> Executor. The single exception is `emergency`, which bypasses both gates deliberately, so the way out never depends on what the reserve check reads or on whether it can be read. That it runs is not advice to run it: the PoR table says which reading suggests it.
 
 **Protocol coverage:**
 
@@ -297,7 +297,7 @@ All 4 protocols have **zero trait_reference** requirements in their write paths.
 ## Safety Pipeline (every write)
 
 1. **Scout** reads wallet (9 tokens) + 4 protocols + yields + prices + YTG ratios
-2. **Reserve (PoR)** verifies sBTC is fully backed by real BTC
+2. **Reserve (PoR)** checks whether sBTC is fully backed by real BTC (the thresholds are in the next table)
 3. **Guardian** checks 5 gates: pool-vs-market divergence (<=0.5%), volume (>=$10K), gas (<=50 STX), cooldown (4h), and a prices row that informs and never refuses. Relay health deferred to MCP runtime.
 4. **YTG economics** reports 7d projected yield against gas cost (informs, does not refuse)
 5. All pass -> **Executor** outputs transaction instructions
@@ -318,10 +318,11 @@ All 4 protocols have **zero trait_reference** requirements in their write paths.
 | Risk | Detection | Exit Path |
 |------|-----------|-----------|
 | HODLMM out of range | Guardian: active bin vs user bins | `withdraw-liquidity-simple` |
-| sBTC peg break | PoR: reserve ratio < 99.5% after payouts still settling | Withdraw all 4 protocols |
+| sBTC reserve verified below its backing | PoR: RED without `reserve_left_address` (PoR Signal Thresholds, above) | `emergency`: withdraw from all 4 protocols |
+| sBTC reserve missing from its address, or not verified | PoR: RED with `reserve_left_address: true`, or DATA_UNAVAILABLE (same table) | None on that alone: add nothing, and no withdrawal is advised |
 | Hermetica unstake | Manual | `staking-v1-1.unstake` + claim after the wallet's cooldown |
 | Zest rate drops | Scout: live utilization read | `zest_withdraw` + redeploy |
-| Signer key rotation | PoR: the signers' address holds < 50% and is not known to have held more | DATA_UNAVAILABLE flag |
+| Signer key rotation | PoR: the signers' address holds < 50% and is not known to have held more | None: it reads DATA_UNAVAILABLE, the row above |
 
 ## Known constraints
 

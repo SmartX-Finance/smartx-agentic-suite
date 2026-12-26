@@ -22,7 +22,7 @@ description: "Yield planner that scans 9 tokens across 4 Stacks DeFi protocols, 
    f. Run Guardian: check all 5 gates
    g. If any gate fails -> refuse with specific reason(s)
    h. If all pass -> output unsigned transaction instructions for the wallet holder to sign
-4. For `emergency`: bypass BOTH the Guardian gates and the PoR gate (speed matters, and a reserve failure is exactly when somebody needs out), output all withdrawal instructions across 4 protocols
+4. For `emergency`: bypass BOTH the Guardian gates and the PoR gate (the way out must never depend on what the reserve check reads; that it runs is not advice to run it, and step 3c says when to suggest it), output all withdrawal instructions across 4 protocols
 
 ## Guardrails
 
@@ -108,4 +108,4 @@ When the user runs `emergency` (the engine never runs it by itself; it suggests 
 - Does not add sBTC collateral to Granite borrower-v1 (blocked by trait_reference)
 - Does not make investment recommendations (data-driven options, not financial advice)
 - Does not operate on testnet (mainnet only)
-- `emergency` bypasses BOTH the Guardian and the PoR gate, deliberately: it returns before either is reached, because a reserve failure is precisely when somebody needs to get out. Every other command is gated by both.
+- `emergency` bypasses BOTH the Guardian and the PoR gate, deliberately: it returns before either is reached, so the way out never depends on what the reserve check reads or on whether it can be read. Suggest it on the reserve's account only when the reserve was verified below its backing (step 3c). Every other command is gated by both.

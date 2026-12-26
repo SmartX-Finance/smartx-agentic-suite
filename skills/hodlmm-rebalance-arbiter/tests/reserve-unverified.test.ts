@@ -247,6 +247,9 @@ describe("a withdrawal settling never blocks a rebalance as a shortfall; a gap t
     expect(r.decision).toBe("BLOCKED");
     expect(r.reason).toMatch(/verified below its backing/);
     expect(r.reason).toContain("Moving capital while sBTC is short of bitcoin risks value loss.");
+    // Blocked says what the position is, never that it is safe to keep.
+    expect(r.reason).toEndWith("Left where it is, the position earns no fees. This verdict is about rebalancing only: it does not say the position is safe to keep.");
+    expect(r.reason).not.toMatch(/safe position/);
   });
 
   test("more payments in the window than are read: YELLOW, said as payouts not all counted, never as covered or just under full backing, and the rebalance waits", async () => {
@@ -264,6 +267,9 @@ describe("a withdrawal settling never blocks a rebalance as a shortfall; a gap t
     expect(r.decision).toBe("BLOCKED");
     expect(r.reason).toContain("the sBTC reserve is missing from the signers' address, so it is gone or kept at a kind of address this check does not know (ratio: 0.0000). Moving capital before it is known which risks value loss.");
     expect(r.blockers).toEqual(["sbtc_reserve: RED, reserve ratio 0.0000, missing from the signers' address"]);
+    // Blocked says what the position is, never that it is safe to keep.
+    expect(r.reason).toEndWith("Left where it is, the position earns no fees. This verdict is about rebalancing only: it does not say the position is safe to keep.");
+    expect(r.reason).not.toMatch(/safe position/);
     expect(reserve.recommendation).toStartWith("sBTC reserve missing from its address: over half of the bitcoin behind sBTC is missing: the signers' address");
     // Two blocks after the payout it is not yet told apart from the signers moving house.
     expect((await verdictWith(gone(978_796))).reserve.color).toBe("YELLOW");

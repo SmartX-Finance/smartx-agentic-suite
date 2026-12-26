@@ -37,7 +37,7 @@ The skill does NOT execute transactions. It outputs a verdict with evidence so t
 
 Monitoring without a decision layer is noise. bin-guardian says REBALANCE, but is the sBTC peg healthy enough to move capital? Today, nobody answers that question. The arbiter fills the gap between monitoring and action in the HODLMM LP lifecycle.
 
-Key insight: sometimes the most profitable move is doing nothing. During peg instability, executing a rebalance risks value loss. Earning zero fees in a safe position is better than rebalancing into instability. The arbiter enforces this discipline.
+Key insight: sometimes the most profitable move is doing nothing. While the sBTC reserve reads below GREEN, a rebalance risks value loss, so the arbiter blocks it. A position left where it is earns no fees. The verdict is about rebalancing only: BLOCKED does not say the position is safe to keep, and it does not say to leave. `sbtc-proof-of-reserve` and `hodlmm-emergency-exit` say which reading means leave.
 
 v2 note: The original submission included a third signal (Bitcoin tenure timing) which was removed after community review identified a flawed premise, L1 has no price awareness, so tenure staleness is not a valid safety signal. Rather than replacing it with something cosmetic, we stripped it out. Two rock-solid signals beat three with a weak link.
 
@@ -132,7 +132,7 @@ In `bin_guardian`, `slippage_pct`, `tvl_usd`, `volume_24h_usd` and `apr_24h_pct`
 {
   "status": "ok",
   "decision": "BLOCKED",
-  "reason": "Rebalance needed but blocked: the sBTC reserve was verified below its backing (ratio: 0.9820). Moving capital while sBTC is short of bitcoin risks value loss.",
+  "reason": "Rebalance needed but blocked: the sBTC reserve was verified below its backing (ratio: 0.9820). Moving capital while sBTC is short of bitcoin risks value loss. Left where it is, the position earns no fees. This verdict is about rebalancing only: it does not say the position is safe to keep.",
   "signals": {
     "bin_guardian": { "color": "RED", "needs_rebalance": true },
     "sbtc_reserve": { "color": "RED", "reserve_ratio": 0.982, "recommendation": "sBTC reserve verified below its backing: ... Do not rebalance into sBTC-paired pools." }
@@ -168,7 +168,7 @@ This skill is the decision layer in the HODLMM LP lifecycle:
 | **Act** | **hodlmm-rebalance-arbiter** | **Should I rebalance now? GO or WAIT** |
 | Rebalance | hodlmm-move-liquidity | Move the drifted position back around the active bin |
 | Optimize | stacks-alpha-engine (`migrate`) | Move between protocols |
-| Exit | hodlmm-emergency-exit, stacks-alpha-engine (`withdraw`) | Get out when things break, or on request |
+| Exit | hodlmm-emergency-exit, stacks-alpha-engine (`withdraw`) | Withdraw: on the conditions in the exit skill's own table, or on request |
 
 The arbiter sits between monitoring and action. Without it, monitoring skills output signals that nobody synthesizes: an LP has to manually cross-reference 2 outputs every time they consider a rebalance.
 

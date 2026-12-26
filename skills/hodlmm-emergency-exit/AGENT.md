@@ -1,7 +1,7 @@
 ---
 name: hodlmm-emergency-exit
 skill: hodlmm-emergency-exit
-description: "Capital protection agent for HODLMM LP positions. Evaluates sBTC reserve health and bin range status, then outputs the emergency liquidity withdrawal as a wallet tool command for the wallet holder to sign when conditions are unsafe. Never signs. Write-capable with strict safety gates."
+description: "Capital protection agent for HODLMM LP positions. Evaluates sBTC reserve health and bin range status, then outputs the emergency liquidity withdrawal as a wallet tool command for the wallet holder to sign when the reserve is verified below its backing or the position has been out of range past the grace period. A reserve only missing from its address, or not verified, is a warning and never an exit by itself. Never signs. Write-capable with strict safety gates."
 ---
 
 # HODLMM Emergency Exit: Agent Safety Rules
@@ -21,12 +21,12 @@ description: "Capital protection agent for HODLMM LP positions. Evaluates sBTC r
 - **A reserve that could not be verified is never an exit by itself.** `DATA_UNAVAILABLE` from the reserve check is not a finding that sBTC is unbacked: it turns HOLD into WARN ("do not add liquidity until it reads"), is said beside any range decision, and never adds an exit. `YELLOW` is the same, and it is how a withdrawal still settling reads: sBTC pays the bitcoin out before it burns the sBTC. So is `RED` with `reserve_left_address: true`, a reserve missing from the signers' address: it is gone, or at a kind of address the check does not know, as in October 2026, and the check cannot tell which. None of them ever holds back an exit on range grounds. Only a reserve verified below its backing (any other `RED`) is an exit on reserve grounds.
 
 **Call breakdown per `run`:**
-1. sbtc-proof-of-reserve `runAudit()`: 7 network calls (Hiro, mempool.space, Bitflow, CoinGecko)
+1. sbtc-proof-of-reserve `runAudit()`: 7 network calls (Hiro, mempool.space, Bitflow, CoinGecko), and up to 14 more when the balance alone is under 0.999 (its AGENT.md counts them)
 2. Bitflow HODLMM pools API: pool stats and active bin
 3. Bitflow HODLMM bins API: active bin verification
 4. Bitflow HODLMM user positions API: user's bin positions
 5. Hiro fees API: the network fee rate, read only for an exit with a position
-6. Total: 9-10 network calls per run
+6. Total: 10 or 11 network calls per run with the reserve at GREEN, up to 25 below it. Each of items 2 to 5 is asked once more on HTTP 429
 
 ---
 

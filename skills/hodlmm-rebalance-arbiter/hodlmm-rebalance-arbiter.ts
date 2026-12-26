@@ -895,8 +895,9 @@ const reserveRatio = (sats: number, sbtc: number) => sats / 1e8 / sbtc;
  * A share cut to `digits` decimals, never rounded up. Every verdict is "at or above a line" or "under it", so a share
  * rounded up could print as on a line it is under: 99.4996% said as 99.50% beside RED, which means under 99.5%.
  * `under` is the line the verdict put the share below, and the cut stays below it whatever the arithmetic did. The
- * allowance is for division alone: 1,239.752 over 2,480 is 49.99% and comes out a hair under it. It is far less than
- * one satoshi of any supply sBTC can have, so it never lifts a share that is really short of a step.
+ * allowance is for division alone: 1,239.752 over 2,480 is 49.99% and comes out a hair under it. It is no more
+ * than one satoshi's share of any supply up to 1,000,000 BTC, so below that it never lifts a share that is really short of
+ * a step by a satoshi or more.
  */
 export function reserveFloor(x: number, digits: number, under = Infinity): number {
   const unit = 10 ** digits;
@@ -1057,12 +1058,13 @@ async function readReserveReached(
   const unread = (why: string) => ({ why: `${under}, and whether it held the reserve before could not be checked: ${why}` });
   const changes: SignerChange[] = [];
   for (let page = 0, total = Infinity; page * RESERVE_CHANGES_PAGE < total; page++) {
-    // Reading again cannot succeed: the list only grows. Said as that, so nobody is told to try later.
-    if (page === RESERVE_CHANGES_PAGES) {
-      return { ...unread(`sBTC's signers contract lists ${total} transactions, and this check reads no more than ${RESERVE_CHANGES_PAGE * RESERVE_CHANGES_PAGES}. Reading again will not change that: this skill needs updating`), needs_update: true };
-    }
     const read = parseSignerChanges(await reserveAsk(() => io.signerChanges(page * RESERVE_CHANGES_PAGE)), page * RESERVE_CHANGES_PAGE);
     if ("why" in read) return unread(read.why);
+    // Every page says how long the whole list is. Past what this check reads, reading again cannot succeed, since the
+    // list only grows: said as that at the first page that shows it, before a later page can fail and be the reason.
+    if (read.total > RESERVE_CHANGES_PAGE * RESERVE_CHANGES_PAGES) {
+      return { ...unread(`sBTC's signers contract lists ${read.total} transactions, and this check reads no more than ${RESERVE_CHANGES_PAGE * RESERVE_CHANGES_PAGES}. Reading again will not change that: this skill needs updating`), needs_update: true };
+    }
     changes.push(...read.changes);
     total = read.total;
   }
@@ -1240,7 +1242,7 @@ function arbiterDecision(
     blockers.push(`sbtc_reserve: RED, reserve ratio ${ratio}, ${reserve.reserve_left_address ? "missing from the signers' address" : "verified below its backing"}`);
     return {
       decision: "BLOCKED",
-      reason: `Rebalance needed but blocked: the sBTC reserve ${reserve.reserve_left_address ? "is missing from the signers' address, so it is gone or kept at a kind of address this check does not know" : "was verified below its backing"} (ratio: ${ratio}). Moving capital ${reserve.reserve_left_address ? "before it is known which" : "while sBTC is short of bitcoin"} risks value loss. Earning zero fees in a safe position is better than rebalancing into instability.`,
+      reason: `Rebalance needed but blocked: the sBTC reserve ${reserve.reserve_left_address ? "is missing from the signers' address, so it is gone or kept at a kind of address this check does not know" : "was verified below its backing"} (ratio: ${ratio}). Moving capital ${reserve.reserve_left_address ? "before it is known which" : "while sBTC is short of bitcoin"} risks value loss. Left where it is, the position earns no fees. This verdict is about rebalancing only: it does not say the position is safe to keep.`,
       blockers,
       retryAfter: retryAt,
     };

@@ -15,7 +15,7 @@ metadata:
 
 **Capital protection for HODLMM LP positions.**
 
-The defensive counterpart to HODLMM yield strategies. When the sBTC peg is structurally at risk or bins have drifted out of the earning range, this skill outputs executable MCP withdrawal commands to remove all liquidity, for the wallet holder to sign.
+The defensive counterpart to HODLMM yield strategies. When the sBTC reserve is verified below its backing, or bins have been out of the earning range past the grace period, this skill outputs executable MCP withdrawal commands to remove all liquidity, for the wallet holder to sign.
 
 > **Write-capable.** This skill generates `bitflow_hodlmm_remove_liquidity` MCP commands. It never signs them: the wallet holder's own wallet tool does. Mainnet only.
 

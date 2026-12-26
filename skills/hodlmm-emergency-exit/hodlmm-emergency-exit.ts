@@ -358,7 +358,7 @@ function makeDecision(
     : signal === "DATA_UNAVAILABLE"
     ? `The sBTC reserve could not be verified${why ? ` (${why})` : ", and the check gave no reason"}. This is not a finding that sBTC is unbacked, and not a reason to exit. Do not add liquidity until it reads.`
     : signal === "YELLOW"
-    ? `Reserve signal YELLOW (reserve_ratio: ${audit.reserve_ratio}, score: ${audit.score}): ${audit.recommendation} YELLOW alone is not an exit. Do not add liquidity while it reads YELLOW.`
+    ? `Reserve signal YELLOW (reserve_ratio: ${audit.reserve_ratio}, score: ${audit.score}). YELLOW alone is not an exit. Do not add liquidity while it reads YELLOW. The reserve check says: ${audit.recommendation}`
     : null;
   // Beside an exit made on range grounds, a missing reserve is said without "before you decide to withdraw": the
   // range has already decided, and waiting for word on the reserve would argue with the verdict it stands under.

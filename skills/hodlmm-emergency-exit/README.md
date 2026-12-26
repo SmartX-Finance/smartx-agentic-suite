@@ -5,7 +5,7 @@
 
 ## History: the Day 5 submission
 
-Everything below is the skill's competition submission (Day 5), kept as a record apart from one line on fees corrected on 7 December 2026. Where it differs from [SKILL.md](SKILL.md), SKILL.md describes the skill today. Where it says a human or orchestrator executes the commands, that means the wallet holder's own wallet tool signs them: the skill only outputs them.
+Everything below is the skill's competition submission (Day 5), kept as a record with two changes: its dashes were replaced on 12 August 2026, and its line on fees, which appears twice because the text does, was corrected on 7 December 2026. Where it differs from [SKILL.md](SKILL.md), SKILL.md describes the skill today. Where it says a human or orchestrator executes the commands, that means the wallet holder's own wallet tool signs them: the skill only outputs them.
 
 ## Skill Name
 

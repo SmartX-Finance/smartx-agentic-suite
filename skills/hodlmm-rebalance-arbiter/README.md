@@ -110,7 +110,7 @@ Running 3 monitoring skills independently gives you bin drift, tenure timing, an
 | Any ERROR | **DEGRADED**: fix data sources first |
 | Bins in range | **IN_RANGE**, no rebalance needed |
 
-Key insight: sometimes the most profitable move is doing nothing. During stale tenures or peg instability, executing a rebalance at bad prices costs more than earning zero fees in a safe position.
+Key insight: sometimes the most profitable move is doing nothing. During stale tenures or peg instability, executing a rebalance at bad prices costs more than earning zero fees ~~in a safe position~~ (original submission only; a blocked rebalance does not say the position is safe to keep).
 
 ## On-chain proof
 
