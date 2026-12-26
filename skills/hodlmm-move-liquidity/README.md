@@ -44,9 +44,11 @@ reproduces all five shares-minted figures of the agent wallet's move `0x9cbe5903
 - **A floor on every leg.** Each leg asks for at least 99.5% of the shares the core contract is expected to mint, and a
   leg that could claim back less than 99% of the value it moves is refused before anything is printed.
 - **Never into the active bin**, the only bin where the pool charges a liquidity fee, so both fee limits are 0.
-- **The pool from Bitflow's list, everything else from the chain.** The pool contract is found by its id in Bitflow's
-  pool list; its coins, its core contract and every amount are read from the chain, and a pool run by any core other
-  than the one this plan was checked against is refused (`UNREVIEWED_CORE`).
+- **Everything from the chain, the pool included.** The pool contract is the one the core contract itself lists under
+  that id (`get-pool-by-id`), never one an API names, and it must be one of Bitflow's own pools (`UNREVIEWED_POOL`), say
+  it is that pool (`WRONG_POOL`) and not be paused (`POOL_PAUSED`). Its coins and every amount are read from the chain,
+  and a pool run by any core other than the one this plan was checked against is refused (`UNREVIEWED_CORE`).
+- **The chain's address is checked.** `HIRO_API` must be https, or http on the same machine; anything else stops the skill.
 - **Mainnet only.** All contract addresses are mainnet Stacks.
 - **CENTER_BIN_ID (500)**: API unsigned bin IDs converted to contract signed. Verified against on-chain `NUM_OF_BINS`.
 - **Router version: v-1-1** at the SM deployer, the current mainnet deployment.

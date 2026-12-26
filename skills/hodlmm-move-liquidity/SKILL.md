@@ -63,8 +63,8 @@ bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts scan --wallet SP219TWC8G1
 
 Sizes a move of the WHOLE position in one pool back beside the current price, from the pool contract, and prints it
 as an unsigned transaction for the wallet holder to sign. Never signs or broadcasts. Added 17 September 2026 for
-SmartX (`move-plan.ts`). The pool contract is found by its id in Bitflow's pool list; its coins, its core contract
-and every amount are then read from the chain.
+SmartX (`move-plan.ts`). The pool contract is the one the core contract lists under that id; its coins and every
+amount are then read from the chain too. `plan` asks Bitflow's API nothing.
 
 ```bash
 bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts plan --wallet <STX_ADDRESS> --pool-id dlmm_3
@@ -76,6 +76,8 @@ bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts plan --wallet <STX_ADDRES
 - Refuses (`status: "blocked"`, `data.code`): `NO_POSITION`, `COVERS_PRICE` (straddles the price or holds its bin),
   `ALREADY_BESIDE_PRICE`, `TOO_MANY_BINS` (more than 10), `MIXED_BIN`, `EMPTY_DESTINATION`, `DUST`,
   `POOR_DESTINATION` (a leg could claim back under 99 percent of what it moved), `UNREVIEWED_CORE`, `READ_FAILED`,
+  `NO_POOL` (the core lists no pool under that id), `POOL_PAUSED` (a move would fail and still cost the network fee),
+  `UNREVIEWED_POOL` (not one of Bitflow's own pools), `WRONG_POOL` (the contract says it is another pool),
   `BAD_LEG` (a leg asks to move more shares than its bin holds, or none: the position changed, read it again).
 - `min-dlp` per leg is the shares the core will mint, simulated leg by leg with the core's own arithmetic, less half
   a percent.
@@ -84,7 +86,7 @@ bun run hodlmm-move-liquidity/hodlmm-move-liquidity.ts plan --wallet <STX_ADDRES
 - The whole position moves or nothing does. A position with one bin already inside the five destination bins and
   another far away is refused as `ALREADY_BESIDE_PRICE`, which leaves the far bin where it is: withdraw it, or
   move it once the near bin is gone.
-- A Hiro or Bitflow read that fails prints `status: "error"`, not `blocked`. It is not a verdict on the position;
+- A Hiro read that fails prints `status: "error"`, not `blocked`. It is not a verdict on the position;
   run `plan` again.
 - If the price moves between signing and mining toward a position above it, rising into a destination aborts the
   whole call (the person loses only the network fee), and falling several bins still lands the move, a few bins
@@ -148,6 +150,9 @@ All commands emit JSON to stdout.
     "wallet": "SP...",
     "pool_id": "dlmm_3",
     "pool_contract": "SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-pool-stx-usdcx-v-1-bps-10",
+    "token_x": "SP1Y5YSTAHZ88XYK1VPDH24GY0HPX5J4JECTMY4A1.wstx",
+    "token_y": "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx",
+    "bin_step": 10,
     "active_bin": 405,
     "side": "above",
     "from_bins": [499],
@@ -156,7 +161,7 @@ All commands emit JSON to stdout.
     "legs": [
       { "from": 499, "to": 406, "amount": "...", "expected_dlp": "...", "min_dlp": "..." }
     ],
-    "sized_from": "pool contract (get-pool-for-add, get-user-bins, get-balance, get-bin-balances) and dlmm-core get-bin-price",
+    "sized_from": "dlmm-core get-pool-by-id for the pool itself, pool contract (get-pool-for-add, get-user-bins, get-balance, get-bin-balances) and dlmm-core get-bin-price",
     "safety": { "post_condition_mode": "deny", "note": "..." },
     "instructions": [
       {

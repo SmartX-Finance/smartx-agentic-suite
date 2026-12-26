@@ -15,7 +15,7 @@ import { Cl, cvToHex } from "@stacks/transactions";
 
 import fixture from "./move-9cbe5903.json" with { type: "json" };
 import {
-  CORE, MAX_MOVE_BINS, MoveBlocked, ROUTER, SPREAD, legsFor, liquidityValue, moveInstruction, planMove, simulateMove,
+  CORE, MAX_MOVE_BINS, MoveBlocked, ROUTER, SPREAD, legsFor, liquidityValue, moveInstruction, planMove, poolById, simulateMove,
   type BinState, type Leg, type ReadOnly,
 } from "../move-plan.ts";
 
@@ -138,13 +138,22 @@ describe("the plan reads the pool, and the transaction is deny mode with nothing
   const WALLET = "SP2RGCKAQH0ZZD0WEVB38H128DZ1M2S5V3ST871NF";
   const X = "SP1Y5YSTAHZ88XYK1VPDH24GY0HPX5J4JECTMY4A1.wstx";
   const Y = "SP120SBRBQJ00MCWS7TM5R8WJNTTKD5K0HFRC2CNE.usdcx";
+  /** The pool's number at the core, and what Bitflow calls it. */
+  const NUMBER = 3, ID = "dlmm_3";
+  type Value = Parameters<typeof cvToHex>[0];
 
-  function chain(over: { core?: string; active?: number; userBins?: number[]; bin499?: BinState; destEmpty?: boolean } = {}): ReadOnly {
-    const ok = (cv: Parameters<typeof cvToHex>[0]) => ({ okay: true, result: cvToHex(cv) });
+  /** The core's own entry for pool 3, with parts replaced. */
+  const entry = (over: Record<string, Value> = {}) => Cl.ok(Cl.some(Cl.tuple({
+    id: Cl.uint(NUMBER), name: Cl.stringAscii("STX-USDCx-LP"), symbol: Cl.stringAscii("STX-USDCx-LP"), "pool-contract": Cl.principal(POOL), status: Cl.bool(true), ...over,
+  })));
+
+  function chain(over: { core?: string; active?: number; userBins?: number[]; bin499?: BinState; destEmpty?: boolean; entry?: Value; ownId?: number } = {}): ReadOnly {
+    const ok = (cv: Value) => ({ okay: true, result: cvToHex(cv) });
     return async (contract, fn, args) => {
+      if (contract === CORE && fn === "get-pool-by-id") return ok(args[0] === cvToHex(Cl.uint(NUMBER)) ? over.entry ?? entry() : Cl.ok(Cl.none()));
       if (contract === POOL && fn === "get-pool-for-add") {
         return ok(Cl.ok(Cl.tuple({
-          "core-address": Cl.principal(over.core ?? CORE), "active-bin-id": Cl.int((over.active ?? 408) - 500),
+          "pool-id": Cl.uint(over.ownId ?? NUMBER), "core-address": Cl.principal(over.core ?? CORE), "active-bin-id": Cl.int((over.active ?? 408) - 500),
           "x-token": Cl.principal(X), "y-token": Cl.principal(Y), "initial-price": Cl.uint(25_000_000), "bin-step": Cl.uint(10),
         })));
       }
@@ -167,7 +176,7 @@ describe("the plan reads the pool, and the transaction is deny mode with nothing
   }
 
   test("a clean position plans a deny mode move: shares burned exactly, a maybe-sent receipt per bin touched, fees 0", async () => {
-    const plan = await planMove(chain(), POOL, WALLET);
+    const plan = await planMove(chain(), ID, WALLET);
     const i = moveInstruction(WALLET, plan) as { params: Record<string, any> };
     expect(`${i.params.contractAddress}.${i.params.contractName}`).toBe(ROUTER);
     expect(i.params.functionName).toBe("move-liquidity-multi");
@@ -192,10 +201,84 @@ describe("the plan reads the pool, and the transaction is deny mode with nothing
   });
 
   test("an unchecked core, an empty destination, or a bin holding the wrong coin is refused", async () => {
-    expect(await code(planMove(chain({ core: "SP000000000000000000002Q6VF78.other-core" }), POOL, WALLET))).toBe("UNREVIEWED_CORE");
-    expect(await code(planMove(chain({ destEmpty: true }), POOL, WALLET))).toBe("EMPTY_DESTINATION");
-    expect(await code(planMove(chain({ bin499: { x: 28_252_176n, y: 5n, shares: 109_381_108n } }), POOL, WALLET))).toBe("MIXED_BIN");
+    expect(await code(planMove(chain({ core: "SP000000000000000000002Q6VF78.other-core" }), ID, WALLET))).toBe("UNREVIEWED_CORE");
+    expect(await code(planMove(chain({ destEmpty: true }), ID, WALLET))).toBe("EMPTY_DESTINATION");
+    expect(await code(planMove(chain({ bin499: { x: 28_252_176n, y: 5n, shares: 109_381_108n } }), ID, WALLET))).toBe("MIXED_BIN");
     // A bin below the price holding the X coin is not a bin a one-sided move can take.
-    expect(await code(planMove(chain({ userBins: [400] }), POOL, WALLET))).toBe("MIXED_BIN");
+    expect(await code(planMove(chain({ userBins: [400] }), ID, WALLET))).toBe("MIXED_BIN");
   });
+
+  // The pool contract used to come from Bitflow's API, checked only for its shape. A wrong answer there would have put
+  // another contract in front of the person to sign for.
+  test("the pool is the one the core lists under that number, never one an API names", async () => {
+    expect(await poolById(chain(), ID)).toEqual({ id: 3n, pool: POOL });
+    const plan = await planMove(chain(), ID, WALLET);
+    expect(plan.facts).toMatchObject({ id: 3n, pool: POOL, xToken: X, yToken: Y });
+  });
+
+  test("the class: a pool the core does not list, lists as paused, or that is not Bitflow's, and every entry that does not check, is refused by its own reason", async () => {
+    const DEPLOYER = POOL.split(".")[0]!;
+    const cases: Array<[string, string, Parameters<typeof chain>[0], string]> = [
+      ["a number the core has no pool for", "dlmm_21", {}, "NO_POOL"],
+      ["paused", ID, { entry: entry({ status: Cl.bool(false) }) }, "POOL_PAUSED"],
+      ["published by someone else", ID, { entry: entry({ "pool-contract": Cl.principal("SP000000000000000000002Q6VF78.dlmm-pool-stx-usdcx-v-1-bps-10") }) }, "UNREVIEWED_POOL"],
+      ["a wallet where the contract goes", ID, { entry: entry({ "pool-contract": Cl.principal(DEPLOYER) }) }, "UNREVIEWED_POOL"],
+      ["an entry for another number", ID, { entry: entry({ id: Cl.uint(4) }) }, "READ_FAILED"],
+      ["a contract that says it is another pool", ID, { ownId: 4 }, "WRONG_POOL"],
+      ["a status that is not yes or no", ID, { entry: entry({ status: Cl.uint(1) }) }, "READ_FAILED"],
+      ["an entry with no contract", ID, { entry: entry({ "pool-contract": Cl.uint(1) }) }, "READ_FAILED"],
+      ["an entry that is not a record", ID, { entry: Cl.ok(Cl.some(Cl.uint(3))) }, "READ_FAILED"],
+      ["an answer that is not an entry at all", ID, { entry: Cl.ok(Cl.uint(3)) }, "READ_FAILED"],
+      ["an error from the core", ID, { entry: Cl.error(Cl.uint(1)) }, "READ_FAILED"],
+    ];
+    const wrong: string[] = [];
+    for (const [name, id, over, want] of cases) {
+      const got = await code(planMove(chain(over), id, WALLET));
+      if (got !== want) wrong.push(`${name}: ${got}, want ${want}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("a pool id is dlmm_ and a plain whole number, and nothing else asks the chain anything", async () => {
+    let asked = 0;
+    const counting: ReadOnly = async (...a) => { asked++; return chain()(...a); };
+    for (const id of ["", "3", "dlmm_", "dlmm_0", "dlmm_03", "dlmm_-3", "dlmm_3.0", "dlmm_3 ", " dlmm_3", "DLMM_3", "dlmm_3\n", "dlmm_1e1", "dlmm_9999999999", POOL]) {
+      expect([id, await code(poolById(counting, id))]).toEqual([id, "NO_POOL"]);
+    }
+    expect(asked).toBe(0);
+  });
+
+  test("the command itself: the plan names the core's pool, its coins and its step, and asks Bitflow nothing", async () => {
+    const read = chain();
+    const asked: string[] = [];
+    const server = Bun.serve({
+      port: 0, hostname: "127.0.0.1",
+      async fetch(req) {
+        const [, address, name, fn] = /^\/v2\/contracts\/call-read\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(new URL(req.url).pathname) ?? [];
+        if (!fn) return new Response("not here", { status: 404 });
+        asked.push(fn);
+        return Response.json(await read(`${address}.${name}`, fn, ((await req.json()) as { arguments: string[] }).arguments));
+      },
+    });
+    try {
+      const cli = new URL("../hodlmm-move-liquidity.ts", import.meta.url).pathname;
+      const run = async (id: string) => {
+        const p = Bun.spawn(["bun", "run", cli, "plan", "--wallet", WALLET, "--pool-id", id], { env: { ...process.env, HIRO_API: `http://127.0.0.1:${server.port}` }, stdout: "pipe", stderr: "pipe" });
+        return JSON.parse(await new Response(p.stdout).text());
+      };
+      const plan = await run(ID);
+      expect([plan.status, plan.error]).toEqual(["success", null]);
+      expect(plan.data).toMatchObject({ pool_id: ID, pool_contract: POOL, token_x: X, token_y: Y, bin_step: 10, active_bin: 408 });
+      expect(plan.data.instructions[0].params.functionArgs[0].value[0].value["pool-trait"].value).toBe(POOL);
+      expect(asked[0]).toBe("get-pool-by-id");
+      const none = await run("dlmm_21");
+      expect([none.status, none.data.code, none.error]).toEqual(["blocked", "NO_POOL", "There is no HODLMM pool dlmm_21."]);
+    } finally {
+      server.stop(true);
+    }
+    const src = await Bun.file(new URL("../hodlmm-move-liquidity.ts", import.meta.url).pathname).text();
+    const planCommand = src.slice(src.indexOf('.command("plan")'), src.indexOf('.command("install-packs")'));
+    expect(planCommand.length).toBeGreaterThan(500);
+    expect(planCommand).not.toMatch(/fetchPools|BITFLOW/);
+  }, 60_000);
 });

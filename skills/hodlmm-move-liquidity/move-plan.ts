@@ -25,6 +25,8 @@ import { Cl, ClarityType, cvToHex, hexToCV, type ClarityValue } from "@stacks/tr
 export const ROUTER = "SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-liquidity-router-v-1-1";
 export const MOVE_FUNCTION = "move-liquidity-multi";
 export const CORE = "SP1PFR4V08H1RAZXREBGFFQ59WB739XM8VVGTFSEA.dlmm-core-v-1-1";
+/** The address every HODLMM pool this skill moves is published under. The core can be opened to pools made by anyone. */
+export const POOL_DEPLOYER = "SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD";
 export const CENTER_BIN_ID = 500;
 export const PRICE_SCALE = 100_000_000n;
 export const SPREAD = 5;
@@ -197,6 +199,8 @@ function principalOf(cv: ClarityValue | undefined, what: string): string {
 }
 
 export interface PoolFacts {
+  /** The core's number for the pool: 3 for Bitflow's dlmm_3. */
+  id: bigint;
   pool: string;
   xToken: string;
   yToken: string;
@@ -205,15 +209,47 @@ export interface PoolFacts {
   binStep: bigint;
 }
 
-/** The pool's own record, the one the core reads for a move. The core address must be the core this plan simulates. */
-export async function readPool(read: ReadOnly, pool: string): Promise<PoolFacts> {
+/**
+ * The pool a Bitflow id such as dlmm_3 names, from the core's own list, never from an API: the core checks a move
+ * against this same entry, and refuses one in a pool that is paused.
+ */
+export async function poolById(read: ReadOnly, poolId: string): Promise<{ id: bigint; pool: string }> {
+  const digits = /^dlmm_([1-9][0-9]{0,8})$/.exec(poolId)?.[1];
+  const none = () => new MoveBlocked("NO_POOL", `There is no HODLMM pool ${poolId}.`, "Read the wallet's positions for the pool's id.");
+  if (!digits) throw none();
+  const id = BigInt(digits);
+  const entry = await readCv(read, CORE, "get-pool-by-id", [Cl.uint(id)], `Pool ${poolId}`);
+  if (entry.type === ClarityType.OptionalNone) throw none();
+  if (entry.type !== ClarityType.OptionalSome) throw new MoveBlocked("READ_FAILED", `Pool ${poolId} was not a record.`, "Try again in a moment.");
+  const t = tupleOf(entry.value, `Pool ${poolId}`);
+  const pool = principalOf(t["pool-contract"], `Pool ${poolId}`);
+  if (uintOf(t.id, `Pool ${poolId}`) !== id) throw new MoveBlocked("READ_FAILED", `The answer for pool ${poolId} was for another pool.`, "Try again in a moment.");
+  if (!pool.startsWith(`${POOL_DEPLOYER}.`)) {
+    throw new MoveBlocked("UNREVIEWED_POOL", `Pool ${poolId} is not one of Bitflow's own pools, and SmartX has not checked it.`, "Update this skill first.");
+  }
+  if (t.status?.type === ClarityType.BoolFalse) {
+    throw new MoveBlocked("POOL_PAUSED", `Pool ${poolId} is paused, so a move in it would fail and still cost the network fee.`, "Take the position out with a withdraw instead.");
+  }
+  if (t.status?.type !== ClarityType.BoolTrue) throw new MoveBlocked("READ_FAILED", `Whether pool ${poolId} is paused was not read.`, "Try again in a moment.");
+  return { id, pool };
+}
+
+/**
+ * The pool's own record, the one the core reads for a move. It must carry the id asked for, and the core this plan
+ * simulates.
+ */
+export async function readPool(read: ReadOnly, { id, pool }: { id: bigint; pool: string }): Promise<PoolFacts> {
   const t = tupleOf(await readCv(read, pool, "get-pool-for-add", [], "The pool"), "The pool");
+  if (uintOf(t["pool-id"], "The pool's id") !== id) {
+    throw new MoveBlocked("WRONG_POOL", `The contract listed for pool ${id} says it is another pool.`, "Try again later.");
+  }
   if (principalOf(t["core-address"], "The pool's core") !== CORE) {
     throw new MoveBlocked("UNREVIEWED_CORE", "This pool is managed by a core contract SmartX has not been checked against.", "Update this skill first.");
   }
   const active = t["active-bin-id"];
   if (active?.type !== ClarityType.Int) throw new MoveBlocked("READ_FAILED", "The pool's active bin was not a number.", "Try again in a moment.");
   return {
+    id,
     pool,
     xToken: principalOf(t["x-token"], "The pool's X coin"),
     yToken: principalOf(t["y-token"], "The pool's Y coin"),
@@ -258,9 +294,10 @@ export interface MovePlan {
   legs: SimulatedLeg[];
 }
 
-/** Every read and every check for one pool, or MoveBlocked. */
-export async function planMove(read: ReadOnly, pool: string, wallet: string): Promise<MovePlan> {
-  const facts = await readPool(read, pool);
+/** Every read and every check for one pool, named by its Bitflow id, or MoveBlocked. */
+export async function planMove(read: ReadOnly, poolId: string, wallet: string): Promise<MovePlan> {
+  const facts = await readPool(read, await poolById(read, poolId));
+  const { pool } = facts;
   const held = await readHeld(read, pool, wallet);
   const { side, legs } = legsFor(held, facts.activeBin);
   const bins = new Map<number, BinState>();

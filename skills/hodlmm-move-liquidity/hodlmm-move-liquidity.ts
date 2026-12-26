@@ -26,14 +26,33 @@ import { MoveBlocked, moveInstruction, planMove, type ReadOnly } from "./move-pl
 const BITFLOW_QUOTES = "https://bff.bitflowapis.finance/api/quotes/v1";
 const BITFLOW_APP = "https://bff.bitflowapis.finance/api/app/v1";
 // `HIRO_API` wins when set, so a runner that points skills at a keyed proxy spends that budget.
-const HIRO_API = process.env.HIRO_API || "https://api.mainnet.hiro.so";
+const HIRO_API = stacksApi(process.env.HIRO_API || "https://api.mainnet.hiro.so");
 const FETCH_TIMEOUT = 30_000;
+
+/**
+ * The address Stacks reads go to, checked. It decides what the chain is said to hold, so it must be one nobody on the
+ * way can rewrite: https, or plain http to this same machine (how a runner puts an authenticated hop in front of
+ * Hiro). Anything else stops the skill before it reads. An address carrying a name, a query or a fragment is refused
+ * too: paths are added to its end.
+ */
+function stacksApi(address: string): string {
+  let url: URL | null = null;
+  try {
+    url = new URL(address);
+  } catch {
+    // Said below, with every other address this refuses.
+  }
+  const local = !!url && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+  if (!url || !(url.protocol === "https:" || (url.protocol === "http:" && local)) || url.href !== url.origin + url.pathname) {
+    throw new Error("HIRO_API must be an https address, or http on this machine (127.0.0.1), with no name, query or fragment in it. Unset it to use Hiro's public one.");
+  }
+  return url.href.replace(/\/+$/, "");
+}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface PoolMeta {
   pool_id: string;
-  pool_contract: string;
   token_x: string;
   token_y: string;
   token_x_symbol: string;
@@ -113,7 +132,6 @@ async function fetchPools(): Promise<PoolMeta[]> {
     const yToken = tokens.tokenY ?? {};
     return {
       pool_id: String(p.pool_id ?? p.poolId ?? ""),
-      pool_contract: String(p.pool_token ?? p.poolContract ?? p.core_address ?? ""),
       token_x: String(p.token_x ?? xToken.contract ?? ""),
       token_y: String(p.token_y ?? yToken.contract ?? ""),
       token_x_symbol: String(p.token_x_symbol ?? xToken.symbol ?? "?"),
@@ -335,26 +353,23 @@ program
         out("blocked", "plan", null, "--wallet must be a Stacks mainnet address");
         return;
       }
-      const pools = await fetchPools();
-      const pool = pools.find((p) => p.pool_id === opts.poolId);
-      if (!pool || !/^S[PM][0-9A-Z]+\.[a-z0-9-]+$/.test(pool.pool_contract)) {
-        out("blocked", "plan", null, `No HODLMM pool ${opts.poolId}`);
-        return;
-      }
-      const plan = await planMove(hiroRead, pool.pool_contract, opts.wallet);
+      const plan = await planMove(hiroRead, String(opts.poolId), opts.wallet);
       const instruction = moveInstruction(opts.wallet, plan);
       const toBins = [...new Set(plan.legs.map((l) => l.to))].sort((a, b) => a - b);
       out("success", "plan", {
         wallet: opts.wallet,
-        pool_id: pool.pool_id,
-        pool_contract: pool.pool_contract,
+        pool_id: String(opts.poolId),
+        pool_contract: plan.facts.pool,
+        token_x: plan.facts.xToken,
+        token_y: plan.facts.yToken,
+        bin_step: Number(plan.facts.binStep),
         active_bin: plan.facts.activeBin,
         side: plan.side,
         from_bins: [...plan.held.keys()].sort((a, b) => a - b),
         to_bins: toBins,
         shares_moved: plan.legs.reduce((s, l) => s + l.amount, 0n).toString(),
         legs: plan.legs.map((l) => ({ from: l.from, to: l.to, amount: l.amount.toString(), expected_dlp: l.dlp.toString(), min_dlp: l.minDlp.toString() })),
-        sized_from: "pool contract (get-pool-for-add, get-user-bins, get-balance, get-bin-balances) and dlmm-core get-bin-price",
+        sized_from: "dlmm-core get-pool-by-id for the pool itself, pool contract (get-pool-for-add, get-user-bins, get-balance, get-bin-balances) and dlmm-core get-bin-price",
         safety: {
           post_condition_mode: "deny",
           note: "Nothing but the pool shares moved can leave the wallet; no coin moves at all. Liquidity fees are capped at 0 because nothing moves into the active bin.",
