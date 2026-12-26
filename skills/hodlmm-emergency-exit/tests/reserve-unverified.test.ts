@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { keptUp, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
 
 // Before the import: the skill keeps a state file under HOME, and a test must never write the real one. One HOME for
 // every test file of this skill, as the other files here explain.
@@ -33,7 +34,8 @@ type Answer = { body: unknown } | { failed: string };
 
 /**
  * The reserve check itself, run on recorded answers, with the address answer chosen per case. The address's history
- * is empty unless a case gives one: no payout in the window.
+ * is empty unless a case gives one: no payout in the window. Stacks kept up with every Bitcoin block, and the signers
+ * took over at block 978,000.
  */
 function audit(address: (a: string) => Answer, over: { signers?: Answer; supply?: Answer; tip?: Answer; txs?: Answer[] } = {}) {
   const reserveIo = {
@@ -42,6 +44,8 @@ function audit(address: (a: string) => Answer, over: { signers?: Answer; supply?
     addressInfo: async (a: string) => address(a),
     tipHeight: async (): Promise<Answer> => over.tip ?? { body: 979_170 },
     addressTxs: async (_a: string, after: string | null): Promise<Answer> => (after === null ? over.txs?.[0] : undefined) ?? { body: [] },
+    stacksBurnBlocks: async (): Promise<Answer> => keptUp(over.tip && "body" in over.tip ? over.tip.body as number : 979_170),
+    signerChanges: async (): Promise<Answer> => signersSince(over.signers ?? { body: REC.signer_data }, 978_000),
   };
   const noPeg = async () => por.pegReading({ failed: "not asked" }, { failed: "not asked" }, 0);
   return () => por.runAudit(80, { reserveIo, peg: noPeg, fees: async () => null, heights: async () => null });
@@ -60,6 +64,18 @@ const dec4 = (tip: number) => audit((a) => ({ body: { address: a, chain_stats: {
     txid: "ab".repeat(32), status: { confirmed: true, block_height: 978_794 },
     vin: [{ prevout: { scriptpubkey_address: LIVE, value: 247_000_000_000 } }],
     vout: [{ scriptpubkey_address: LIVE, value: 236_800_000_000 }, { scriptpubkey_address: "bc1q-a-withdrawal-recipient", value: 10_200_000_000 }],
+  }] }],
+});
+/**
+ * The address held 2,480 BTC since its signers took over, and all of it was paid out in Bitcoin block 978,794. A stand-in
+ * for a loss of more than half; the recipient is made up.
+ */
+const gone = (tip: number) => audit((a) => ({ body: { address: a, chain_stats: { funded_txo_sum: 248_000_000_000, spent_txo_sum: 248_000_000_000 } } }), {
+  supply: { body: { okay: true, result: "0x0701" + (248_000_000_000).toString(16).padStart(32, "0") } }, tip: { body: tip },
+  txs: [{ body: [{
+    txid: "cd".repeat(32), status: { confirmed: true, block_height: 978_794 },
+    vin: [{ prevout: { scriptpubkey_address: LIVE, value: 248_000_000_000 } }],
+    vout: [{ scriptpubkey_address: "bc1q-somewhere-else", value: 248_000_000_000 }],
   }] }],
 });
 const UNVERIFIED: [string, () => Promise<unknown>][] = [
@@ -181,6 +197,7 @@ describe("a withdrawal settling is never an exit; a gap that outlasts the window
   const YELLOWS: [string, () => Promise<unknown>, RegExp][] = [
     ["the 4 December case, read before the burn", dec4(978_796), /which is what a withdrawal still settling looks like\. It cannot yet be told apart from a loss\./],
     ["99.7% held with no payout to explain it", audit(justUnder), /just under full backing/],
+    ["everything paid out two blocks ago", gone(978_796), /the signers moving the reserve to a new address, looks like\. It cannot yet be told apart from a loss\./],
   ];
   const positions: [string, Position, number | null, "EXIT" | "WARN"][] = [
     ["no position", NONE, null, "WARN"],
@@ -212,6 +229,14 @@ describe("a withdrawal settling is never an exit; a gap that outlasts the window
     expect(r.data.reserve_audit?.hodlmm_signal).toBe("RED");
     expect(r.decision).toBe("EXIT");
     expect(r.data.exit_reason).toMatch(/verified below its backing/);
+  });
+
+  test("an address that held the reserve and lost it is an exit once the payout is older than the window, never 'could not be verified'", async () => {
+    const r = await exitFor(IN_RANGE, gone(978_794 + por.RESERVE_SETTLING_BLOCKS));
+    expect(r.data.reserve_audit?.hodlmm_signal).toBe("RED");
+    expect(r.decision).toBe("EXIT");
+    expect(r.data.exit_reason).toMatch(/verified below its backing/);
+    expect(r.data.exit_reason).not.toMatch(/could not be verified/);
   });
 });
 

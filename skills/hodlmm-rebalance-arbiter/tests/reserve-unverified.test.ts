@@ -13,6 +13,7 @@
  * The answers are the ones read live on 7 December 2026 (the reserve check's fixture).
  */
 import { describe, expect, test } from "bun:test";
+import { keptUp, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
 
 const arbiter = await import("../hodlmm-rebalance-arbiter.ts");
 const REC = await Bun.file(new URL("../../sbtc-proof-of-reserve/tests/fixtures/reserve-2026-12-07.json", import.meta.url).pathname).json();
@@ -21,13 +22,18 @@ const LIVE = "bc1psptt20t7g8u0sz629k4y27c8lqd3kh6zqds4937s2hxecl7d7afsrhteyx";
 const ACTIVE = 172;
 
 type Answer = { body: unknown } | { failed: string };
-/** Recorded reads. The address's history is empty unless a case gives one: no payout in the window. */
+/**
+ * Recorded reads. The address's history is empty unless a case gives one: no payout in the window. Stacks kept up with
+ * every Bitcoin block, and the signers took over at block 978,000.
+ */
 const io = (address: (a: string) => Answer, over: { signers?: Answer; supply?: Answer; tip?: Answer; txs?: Answer } = {}) => ({
   callRead: async (_c: string, fn: string): Promise<Answer> =>
     fn === "get-current-signer-data" ? over.signers ?? { body: REC.signer_data } : over.supply ?? { body: REC.supply },
   addressInfo: async (a: string) => address(a),
   tipHeight: async (): Promise<Answer> => over.tip ?? { body: 979_170 },
   addressTxs: async (_a: string, after: string | null): Promise<Answer> => (after === null ? over.txs : undefined) ?? { body: [] },
+  stacksBurnBlocks: async (): Promise<Answer> => keptUp(over.tip && "body" in over.tip ? over.tip.body as number : 979_170),
+  signerChanges: async (): Promise<Answer> => signersSince(over.signers ?? { body: REC.signer_data }, 978_000),
 });
 
 /**
@@ -41,6 +47,18 @@ const dec4 = (tip: number) => io((a) => ({ body: { address: a, chain_stats: { fu
     txid: "ab".repeat(32), status: { confirmed: true, block_height: 978_794 },
     vin: [{ prevout: { scriptpubkey_address: LIVE, value: 247_000_000_000 } }],
     vout: [{ scriptpubkey_address: LIVE, value: 236_800_000_000 }, { scriptpubkey_address: "bc1q-a-withdrawal-recipient", value: 10_200_000_000 }],
+  }] },
+});
+/**
+ * The address held 2,480 BTC since its signers took over, and all of it was paid out in Bitcoin block 978,794. A stand-in
+ * for a loss of more than half; the recipient is made up.
+ */
+const gone = (tip: number) => io((a) => ({ body: { address: a, chain_stats: { funded_txo_sum: 248_000_000_000, spent_txo_sum: 248_000_000_000 } } }), {
+  supply: { body: { okay: true, result: "0x0701" + (248_000_000_000).toString(16).padStart(32, "0") } }, tip: { body: tip },
+  txs: { body: [{
+    txid: "cd".repeat(32), status: { confirmed: true, block_height: 978_794 },
+    vin: [{ prevout: { scriptpubkey_address: LIVE, value: 248_000_000_000 } }],
+    vout: [{ scriptpubkey_address: "bc1q-somewhere-else", value: 248_000_000_000 }],
   }] },
 });
 const holding = (ratio: number) => (a: string): Answer => ({ body: { address: a, chain_stats: { funded_txo_sum: Math.round(113193859713 * ratio), spent_txo_sum: 0 } } });
@@ -138,6 +156,7 @@ describe("the arbiter's own reads below full backing", () => {
       if (url.endsWith("/sbtc-token/get-total-supply")) return Response.json({ okay: true, result: "0x0701" + (248_000_000_000).toString(16).padStart(32, "0") });
       if (url.endsWith(`/address/${LIVE}`)) return Response.json({ address: LIVE, chain_stats: { funded_txo_sum: 237_800_000_000, spent_txo_sum: 0 } });
       if (url.endsWith("/blocks/tip/height")) return Response.json(978_796);
+      if (url.endsWith("/extended/v2/burn-blocks?limit=30")) return Response.json(keptUp(978_796).body);
       if (url.endsWith(`/address/${LIVE}/txs/chain`)) return Response.json(page);
       if (url.endsWith(`/address/${LIVE}/txs/chain/${page[0].txid}`)) return Response.json([]);
       return new Response("not here", { status: 404 });
@@ -215,7 +234,10 @@ describe("a withdrawal settling never blocks a rebalance as a shortfall; a gap t
     expect(reserve.recommendation).not.toMatch(/not a finding that sBTC is short|explains? the gap|A withdrawal is settling/);
     expect(r.decision).toBe("BLOCKED");
     expect(r.reason).toMatch(/waits until the sBTC reserve reads GREEN/);
-    expect(r.retry_after ?? null).toBeNull();
+    // YELLOW passes with time, so it says when to look again, and that nothing is held back from leaving.
+    const wait = new Date(String(r.retry_after)).getTime() - Date.now();
+    expect(wait > 3_500_000 && wait <= 3_600_000).toBe(true);
+    expect(r.reason).toContain("Check again in an hour. Withdrawing is not held back.");
     expect(`${r.reason} ${r.blockers.join(" ")} ${reserve.recommendation}`).not.toMatch(/verified below|covers only|peg unhealthy/i);
   });
 
@@ -224,5 +246,15 @@ describe("a withdrawal settling never blocks a rebalance as a shortfall; a gap t
     expect(reserve.color).toBe("RED");
     expect(r.decision).toBe("BLOCKED");
     expect(r.reason).toMatch(/verified below its backing/);
+  });
+
+  test("an address that held the reserve and lost it is RED, never 'could not verify': the rebalance is blocked, with what it held", async () => {
+    const { reserve, r } = await verdictWith(gone(978_900));
+    expect([reserve.color, reserve.held_btc, reserve.btc_reserve]).toEqual(["RED", 2480, 0]);
+    expect(r.decision).toBe("BLOCKED");
+    expect(r.reason).toMatch(/verified below its backing/);
+    expect(reserve.recommendation).toContain("most of the bitcoin behind sBTC has left the signers' address");
+    // Two blocks after the payout it is not yet told apart from the signers moving house.
+    expect((await verdictWith(gone(978_796))).reserve.color).toBe("YELLOW");
   });
 });

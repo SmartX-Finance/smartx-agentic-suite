@@ -20,8 +20,28 @@ import { Cl, ClarityType, cvToHex, hexToCV, type ClarityValue } from "@stacks/tr
  * The Hiro host. `HIRO_API` wins when set, the name the engine uses, so a runner that points skills
  * at a keyed proxy spends that budget rather than the anonymous 50 reads a minute.
  */
-const HIRO_API = process.env.HIRO_API || "https://api.hiro.so";
+const HIRO_API = stacksApi(process.env.HIRO_API || "https://api.hiro.so");
 const FETCH_TIMEOUT_MS = 30_000;
+
+/**
+ * The address Stacks reads go to, checked. It decides what the chain is said to hold, so it must be one nobody on the
+ * way can rewrite: https, or plain http to this same machine (how a runner puts an authenticated hop in front of
+ * Hiro). Anything else stops the skill before it reads. An address carrying a name, a query or a fragment is refused
+ * too: paths are added to its end.
+ */
+function stacksApi(address: string): string {
+  let url: URL | null = null;
+  try {
+    url = new URL(address);
+  } catch {
+    // Said below, with every other address this refuses.
+  }
+  const local = !!url && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+  if (!url || !(url.protocol === "https:" || (url.protocol === "http:" && local)) || url.href !== url.origin + url.pathname) {
+    throw new Error("HIRO_API must be an https address, or http on this machine (127.0.0.1), with no name, query or fragment in it. Unset it to use Hiro's public one.");
+  }
+  return url.href.replace(/\/+$/, "");
+}
 
 export const ZEST_DEPLOYER = "SP1A27KFY4XERQCCRCARCYD1CC5N7M6688BSYADJ7";
 export const ZEST_MARKET_VAULT = `${ZEST_DEPLOYER}.v0-market-vault`;

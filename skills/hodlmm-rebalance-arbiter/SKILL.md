@@ -24,7 +24,7 @@ It evaluates the same dimensions as hodlmm-bin-guardian and sbtc-proof-of-reserv
 | Scenario | Decision |
 |---|---|
 | All GREEN | **REBALANCE**: safe to move |
-| Reserve YELLOW | **BLOCKED**: waits until the reserve reads GREEN, as the engine's rebalance does |
+| Reserve YELLOW | **BLOCKED**: waits until the reserve reads GREEN, as the engine's rebalance does; `retry_after` is an hour ahead |
 | Any RED | **BLOCKED**: specific reason provided |
 | Any ERROR | **DEGRADED**: fix data sources first |
 | Bins in range | **IN_RANGE**, no rebalance needed |
@@ -113,6 +113,7 @@ In `bin_guardian`, `slippage_pct`, `tvl_usd`, `volume_24h_usd` and `apr_24h_pct`
       "sbtc_circulating": 980.5,
       "btc_reserve": 982.3,
       "signer_address": "bc1p...",
+      "held_btc": null,
       "recommendation": "sBTC fully backed. Safe for HODLMM operations."
     }
   },
@@ -149,7 +150,9 @@ In `bin_guardian`, `slippage_pct`, `tvl_usd`, `volume_24h_usd` and `apr_24h_pct`
 | Bitflow App API | `/api/app/v1/pools` | bin_guardian: TVL, volume, APR |
 | Bitflow Bins API | `/api/quotes/v1/bins/{pool_id}` | bin_guardian: active bin, prices |
 | Bitflow User Positions | `/api/app/v1/users/{addr}/positions/{pool}/bins` | bin_guardian: LP bin positions |
-| Hiro Node Info | `/v2/info` | sbtc_reserve: block heights |
+| Hiro Node Info | `/v2/info` | `doctor` only: block heights |
+| Hiro burn blocks | `/extended/v2/burn-blocks` | sbtc_reserve, below full backing: the Bitcoin blocks Stacks made blocks in |
+| Hiro transactions | `/extended/v2/addresses/{sbtc-bootstrap-signers}/transactions` | sbtc_reserve, under half: when the signers last changed |
 | sBTC Contract | `call-read/get-total-supply` | sbtc_reserve: circulating supply, an (ok uint) |
 | sBTC Registry | `call-read/get-current-signer-data` | sbtc_reserve: the current signer set and threshold |
 | mempool.space | `/api/address/{addr}` | sbtc_reserve: BTC at the signers' address |
@@ -172,6 +175,6 @@ The arbiter sits between monitoring and action. Without it, monitoring skills ou
 ## Known constraints
 
 - Read-only: outputs a decision but cannot execute the rebalance itself. The LP, or a planning skill such as `hodlmm-move-liquidity`, acts on the verdict.
-- The sBTC reserve is read where the signers hold it: the registry's current signer set gives a script-path taproot address, built as sBTC builds it (sBTC signer release 1.4.0 onward), checked first on sBTC's own test key set. The registry's aggregate key names an older address the signers emptied on 20 October 2026 and is not used. A reading that cannot be verified, including an address holding under half the supply as during a signer change, is ERROR → DEGRADED with the reason, never RED. A withdrawal still settling is YELLOW, never RED: sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks, and only a gap those payouts leave under 99.5% is RED. Payouts are not matched to withdrawal requests, so YELLOW says they cannot yet be told apart from a loss. The payouts never make GREEN, and a history that cannot be read is ERROR.
+- The sBTC reserve is read where the signers hold it: the registry's current signer set gives a script-path taproot address, built as sBTC builds it (sBTC signer release 1.4.0 onward), checked first on sBTC's own test key set. The registry's aggregate key names an older address the signers emptied on 20 October 2026 and is not used. A reading that cannot be verified, including an address holding under half the supply as during a signer change (unless its history shows it held at least half since its signers took over, which is a loss: `held_btc` says how much it held), is ERROR → DEGRADED with the reason, never RED. A withdrawal still settling is YELLOW, never RED: sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks, and only a gap those payouts leave under 99.5% is RED. Bitcoin blocks that pass while Stacks is stopped do not count towards the 24. Payouts are not matched to withdrawal requests, so YELLOW says they cannot yet be told apart from a loss. The payouts never make GREEN, and a history that cannot be read is ERROR.
 - v2 removed the tenure signal after community review (PR #125 feedback from @JakeBlockchain) identified a flawed premise. The skill is leaner and every remaining signal is defensible.
 - The arbiter requires `--wallet`: it cannot make a rebalance decision without knowing which bins the LP holds.

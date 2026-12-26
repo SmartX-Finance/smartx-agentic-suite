@@ -45,8 +45,28 @@ async function waitForSlot(): Promise<void> {
  * any key on their own side; SmartX passes one to every skill. Unset, it is the public host. Added 17 September
  * 2026: one scan is 24 to 42 Hiro reads, and anonymous Hiro allows 50 a minute shared with everything else.
  */
-const HIRO_API = process.env.HIRO_API || "https://api.mainnet.hiro.so";
+const HIRO_API = stacksApi(process.env.HIRO_API || "https://api.mainnet.hiro.so");
 const BITFLOW_API = "https://bff.bitflowapis.finance";
+
+/**
+ * The address Stacks reads go to, checked. It decides what the chain is said to hold, so it must be one nobody on the
+ * way can rewrite: https, or plain http to this same machine (how a runner puts an authenticated hop in front of
+ * Hiro). Anything else stops the skill before it reads. An address carrying a name, a query or a fragment is refused
+ * too: paths are added to its end.
+ */
+function stacksApi(address: string): string {
+  let url: URL | null = null;
+  try {
+    url = new URL(address);
+  } catch {
+    // Said below, with every other address this refuses.
+  }
+  const local = !!url && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+  if (!url || !(url.protocol === "https:" || (url.protocol === "http:" && local)) || url.href !== url.origin + url.pathname) {
+    throw new Error("HIRO_API must be an https address, or http on this machine (127.0.0.1), with no name, query or fragment in it. Unset it to use Hiro's public one.");
+  }
+  return url.href.replace(/\/+$/, "");
+}
 
 // Granite contracts (SP35E2BBMDT2Y1HB0NTK139YBGYV3PAPK3WA8BRNA)
 const GRANITE_STATE = "SP35E2BBMDT2Y1HB0NTK139YBGYV3PAPK3WA8BRNA.state-v1";

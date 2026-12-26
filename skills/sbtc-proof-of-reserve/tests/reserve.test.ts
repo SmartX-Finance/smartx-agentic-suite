@@ -15,9 +15,11 @@
  */
 import { describe, expect, test } from "bun:test";
 import * as por from "../sbtc-proof-of-reserve.ts";
+import { keptUp, signerChange, signersSince, stacksBlocks } from "./hiro-answers.ts";
 
 const REC = await Bun.file(new URL("./fixtures/reserve-2026-12-07.json", import.meta.url).pathname).json();
 const FEEDS = await Bun.file(new URL("../../zbg-yield-scout/tests/fixtures/price-feeds-2026-12-07.json", import.meta.url).pathname).json();
+const DEC26 = await Bun.file(new URL("./fixtures/signers-2026-12-26.json", import.meta.url).pathname).json();
 const LIVE = "bc1psptt20t7g8u0sz629k4y27c8lqd3kh6zqds4937s2hxecl7d7afsrhteyx";
 const SWEPT = "bc1pkwxwvhvtu5vc2rvw0emetlwf6z0jxj32geng57dsa8jgl47p84lspwnc8x";
 const SUPPLY = 1131.93859713;
@@ -27,13 +29,17 @@ type Answer = { body: unknown } | { failed: string };
 
 /** The Bitcoin tip these tests read at, unless a test names another. */
 const TIP = 979170;
+/** The Bitcoin block the signers took over at, unless a test names another. */
+const TOOK_OVER = 978_000;
 
 /**
  * Reads served from recorded answers, every one written down so a test can say what was and was not asked. The
- * address's history is empty unless a test gives one: no payout in the window.
+ * address's history is empty unless a test gives one: no payout in the window. Stacks kept up with every Bitcoin
+ * block, and the registry's signers took over at TOOK_OVER, unless a test says otherwise.
  */
 function recorded(over: {
   signers?: Answer; supply?: Answer; address?: (a: string) => Answer; tip?: Answer; txs?: (a: string, after: string | null) => Answer;
+  blocks?: Answer; changes?: Answer;
 } = {}) {
   const asked: string[] = [];
   const io = {
@@ -55,6 +61,15 @@ function recorded(over: {
     addressTxs: async (address: string, after: string | null): Promise<Answer> => {
       asked.push(`history ${address} after ${after}`);
       return over.txs ? over.txs(address, after) : { body: [] };
+    },
+    stacksBurnBlocks: async (): Promise<Answer> => {
+      asked.push("Stacks' Bitcoin blocks");
+      const tip = over.tip && "body" in over.tip ? over.tip.body : TIP;
+      return over.blocks ?? keptUp(typeof tip === "number" ? tip : TIP);
+    },
+    signerChanges: async (): Promise<Answer> => {
+      asked.push("signer changes");
+      return over.changes ?? signersSince(over.signers ?? { body: REC.signer_data }, TOOK_OVER);
     },
   };
   return { asked, io };
@@ -114,6 +129,9 @@ const signerData = (keys: string[], threshold: bigint, aggregate = AGGREGATE): A
 const addressBody = (sats: number, address = LIVE) => ({
   body: { address, chain_stats: { funded_txo_count: 2, funded_txo_sum: sats + 1000, spent_txo_count: 1, spent_txo_sum: 1000, tx_count: 2 } },
 });
+/** A recorded signer change's own keys and threshold, read back from its arguments. */
+const keysOf = (row: any): string[] => row.tx.contract_call.function_args[0].hex.slice(12).match(/.{76}/g).map((k: string) => k.slice(10));
+const thresholdOf = (row: any): number => parseInt(row.tx.contract_call.function_args[2].hex.slice(4), 16);
 const satsFor = (ratio: number) => Math.round(SUPPLY * ratio * 1e8);
 /** sBTC's testnet vector: 15 distinct signer keys, 11 of which must sign. */
 const TESTNET_KEYS = [
@@ -513,17 +531,30 @@ describe("a withdrawal settling: sBTC pays the bitcoin out before it burns the s
   test("a balance at full backing never asks for the history, and a payout never turns a gap GREEN", async () => {
     const { asked, io } = recorded();
     expect((await por.readReserve(io)).verified).toBe(true);
-    expect(asked.some((a) => a === "tip" || a.startsWith("history"))).toBe(false);
+    expect(asked.some((a) => a === "tip" || a.startsWith("history") || a === "Stacks' Bitcoin blocks" || a === "signer changes")).toBe(false);
     const short = recorded({ address: (a) => addressBody(satsFor(0.998), a), txs: history(tx(TIP, satsFor(0.5))) });
     const reading = await por.readReserve(short.io);
     expect(reading.verified && reading.signal).toBe("YELLOW");
+    // Short, but holding more than half: when the signers took over decides nothing, so it is not asked.
+    expect(short.asked).not.toContain("signer changes");
   });
 
   test("the class: any answer from the new reads that does not check is 'could not verify', never GREEN, never RED, never an exit", async () => {
     const page = (...txs: unknown[]) => history(...txs);
     const broken = (f: (t: ReturnType<typeof tx>) => unknown) => page(f(tx(DEC4.height, DEC4.payout)));
     const outOfOrder = Array.from({ length: 25 }, () => tx(DEC4.tip - 1, 0));
-    const cases: [string, { tip?: Answer; txs?: (a: string, after: string | null) => Answer }][] = [
+    const cases: [string, { tip?: Answer; txs?: (a: string, after: string | null) => Answer; blocks?: Answer }][] = [
+      ["Stacks' Bitcoin blocks failed", { blocks: { failed: "HTTP 503" } }],
+      ["Stacks' Bitcoin blocks throttled", { blocks: { failed: "throttled, HTTP 429" } }],
+      ["Stacks' Bitcoin blocks not a list", { blocks: { body: { results: {} } } }],
+      ["Stacks' Bitcoin blocks null", { blocks: { body: null } }],
+      ["Stacks' Bitcoin blocks an empty list", { blocks: stacksBlocks([]) }],
+      ["Stacks' Bitcoin blocks one short of the window", { blocks: stacksBlocks(Array.from({ length: N - 1 }, (_, i) => DEC4.tip - i)) }],
+      ["Stacks' Bitcoin blocks not in order", { blocks: stacksBlocks([DEC4.tip - 1, DEC4.tip, ...Array.from({ length: 28 }, (_, i) => DEC4.tip - 2 - i)]) }],
+      ["Stacks' Bitcoin blocks with one twice", { blocks: stacksBlocks([DEC4.tip, DEC4.tip, ...Array.from({ length: 28 }, (_, i) => DEC4.tip - 1 - i)]) }],
+      ["Stacks' Bitcoin blocks as strings", { blocks: { body: { results: Array.from({ length: 30 }, (_, i) => ({ burn_block_height: String(DEC4.tip - i) })) } } }],
+      ["Stacks' Bitcoin blocks with a null row", { blocks: { body: { results: [null] } } }],
+      ["an input of the signers' own with no value", { txs: broken((t) => ({ ...t, vin: [{ prevout: { scriptpubkey_address: LIVE } }] })) }],
       ["the tip failed", { tip: { failed: "HTTP 503" } }],
       ["the tip throttled", { tip: { failed: "throttled, HTTP 429" } }],
       ["the tip as a string", { tip: { body: "978796" } }],
@@ -545,30 +576,30 @@ describe("a withdrawal settling: sBTC pays the bitcoin out before it burns the s
       ["a null transaction", { txs: page(null) }],
       ["a page out of order", { txs: page(tx(DEC4.height, DEC4.payout), tx(DEC4.tip, 0)) }],
       ["pages out of order", { txs: (_a, after) => ({ body: after === null ? outOfOrder : after === outOfOrder[24].txid ? [tx(DEC4.tip, DEC4.payout)] : [] }) }],
-      ["more history in the window than four pages hold", { txs: (_a, after) => ({ body: Array.from({ length: 25 }, (_, i) => ({ ...tx(DEC4.tip, 0), txid: `${after ?? ""}${i}`.padStart(64, "0").slice(-64) })) }) }],
+      ["more history in the window than eight pages hold", { txs: (_a, after) => ({ body: Array.from({ length: 25 }, (_, i) => ({ ...tx(DEC4.tip, 0), txid: `${after ?? ""}${i}`.padStart(64, "0").slice(-64) })) }) }],
     ];
     const wrong: string[] = [];
     for (const [name, over] of cases) {
       const reading = await por.readReserve(recorded({ supply: supplyOf(DEC4.supply), address: (a) => addressBody(DEC4.balance, a), tip: { body: DEC4.tip }, ...over }).io);
       const audit = por.auditFrom(reading, peg, null, null);
       if (reading.verified) { wrong.push(`${name}: verified ${reading.signal}`); continue; }
-      if (!/^mempool\.space|more transactions in the last/.test(reading.why)) wrong.push(`${name}: the reason "${reading.why}"`);
+      if (!/^mempool\.space|^Hiro\b|more transactions to read than 8 pages/.test(reading.why)) wrong.push(`${name}: the reason "${reading.why}"`);
       if (audit.hodlmm_signal !== "DATA_UNAVAILABLE" || /exit hodlmm|\bRED\b/i.test(audit.recommendation)) wrong.push(`${name}: ${audit.hodlmm_signal} "${audit.recommendation}"`);
     }
     expect(wrong).toEqual([]);
   });
 
   test("a tip or history read that throws is a read that failed: 'could not verify', with the error, never a crash", async () => {
-    for (const which of ["tipHeight", "addressTxs"] as const) {
+    for (const which of ["tipHeight", "addressTxs", "stacksBurnBlocks"] as const) {
       const { io } = recorded({ supply: supplyOf(DEC4.supply), address: (a) => addressBody(DEC4.balance, a), tip: { body: DEC4.tip }, txs: history(tx(DEC4.height, DEC4.payout)) });
       io[which] = async () => { throw new Error("socket hang up"); };
       const reading = await por.readReserve(io);
       expect(reading.verified).toBe(false);
-      if (!reading.verified) expect(reading.why).toMatch(/^mempool\.space did not give .*\(socket hang up\)$/);
+      if (!reading.verified) expect(reading.why).toMatch(/^(?:mempool\.space did not give|Hiro did not say) .*\(socket hang up\)$/);
     }
   });
 
-  test("the live reads, below full backing, ask mempool.space's tip and the address's history, and nothing else new", async () => {
+  test("the live reads, below full backing, ask mempool.space's tip and the address's history and Hiro's Bitcoin blocks, and nothing else new", async () => {
     const urls: string[] = [];
     const original = globalThis.fetch;
     globalThis.fetch = (async (input: unknown) => {
@@ -578,6 +609,7 @@ describe("a withdrawal settling: sBTC pays the bitcoin out before it burns the s
       if (url.endsWith("/sbtc-token/get-total-supply")) return Response.json({ okay: true, result: "0x0701" + DEC4.supply.toString(16).padStart(32, "0") });
       if (url.endsWith(`/address/${LIVE}`)) return Response.json(addressBody(DEC4.balance).body);
       if (url.endsWith("/blocks/tip/height")) return new Response(String(DEC4.tip));
+      if (url.includes("/extended/v2/burn-blocks")) return Response.json(keptUp(DEC4.tip).body);
       if (url.endsWith(`/address/${LIVE}/txs/chain`)) return Response.json([tx(DEC4.height, DEC4.payout), tx(978_700, 0)]);
       return new Response("not here", { status: 404 });
     }) as typeof fetch;
@@ -594,9 +626,285 @@ describe("a withdrawal settling: sBTC pays the bitcoin out before it burns the s
       `/api/address/${LIVE}`,
       `/api/address/${LIVE}/txs/chain`,
       "/api/blocks/tip/height",
+      "/extended/v2/burn-blocks?limit=30",
       "/v2/contracts/call-read/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4/sbtc-registry/get-current-signer-data",
       "/v2/contracts/call-read/SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4/sbtc-token/get-total-supply",
     ]);
+  });
+});
+
+/**
+ * More than half gone. The registry names a new signers' address before their sweep reaches it, so a nearly empty address
+ * is usually one still being filled. It is a loss only when the address held the reserve since these signers took over.
+ */
+describe("an address holding under half: a loss when it held the reserve and lost it, never when it is still being filled", () => {
+  const peg = por.pegReading({ body: FEEDS.bitflow }, { body: FEEDS.coingecko }, NOW_S);
+  const S = 248_000_000_000;
+  const OTHER = { keys: TESTNET_KEYS, threshold: 11 };
+  const changes = (...rows: unknown[]): Answer => ({ body: { results: rows } });
+  const at = (sats: number, tip: number, over: Parameters<typeof recorded>[0] = {}) =>
+    recorded({ supply: supplyOf(S), address: (a) => addressBody(sats, a), tip: { body: tip }, ...over });
+
+  test("everything gone, three blocks ago: YELLOW, said as not yet told apart from a loss, never as nothing found", async () => {
+    const reading = await por.readReserve(at(0, 979_003, { txs: history(tx(979_000, S, LIVE, 0)) }).io);
+    expect(reading.verified && [reading.signal, reading.held_btc, reading.since_block]).toEqual(["YELLOW", 2480, TOOK_OVER]);
+    const audit = por.auditFrom(reading, peg, null, null);
+    expect(audit.status).toBe("warning");
+    expect(audit.reserve_ratio).toBe(0);
+    expect(audit.recommendation).toContain("holds 0 BTC against 2,480 sBTC in circulation (0.00%), and it paid out 2,480 BTC in the last 24 Bitcoin blocks");
+    expect(audit.recommendation).toContain("the signers moving the reserve to a new address, looks like. It cannot yet be told apart from a loss.");
+    expect(audit.recommendation).toContain("Do not add HODLMM liquidity");
+    expect(audit.recommendation).not.toMatch(/exit hodlmm/i);
+  });
+
+  test("still gone once the payout is older than the window: RED, with what it held and since when, and advice to exit", async () => {
+    const reading = await por.readReserve(at(0, 979_000 + N, { txs: history(tx(979_000, S, LIVE, 0)) }).io);
+    const audit = por.auditFrom(reading, peg, null, null);
+    expect(audit.hodlmm_signal).toBe("RED");
+    expect(audit.status).toBe("critical");
+    expect(audit.breakdown?.held_btc).toBe(2480);
+    expect(audit.recommendation).toContain("most of the bitcoin behind sBTC has left the signers' address");
+    expect(audit.recommendation).toContain("it held 2,480 BTC since these signers took over at Bitcoin block 978000, with no payout in the last 24 Bitcoin blocks to explain it");
+    expect(audit.recommendation).toContain("Exit HODLMM bins");
+  });
+
+  test("the class: how much left, when, and when the signers took over: read only when it left after they did, and RED only once the window's payouts no longer cover it", async () => {
+    const wrong: string[] = [];
+    const tip = 979_500;
+    for (const left of [0, 0.1, 0.3, 0.49]) for (const age of [0, N - 1, N, 300]) for (const tookOver of [tip - age - 200, tip - age - 1, tip - age, tip - age + 1].filter((h) => h <= tip)) {
+      for (const later of [false, true]) {
+        const small = later && age > 0;
+        const now = Math.round(S * left);
+        // It held the whole reserve and paid out all but this share; `small`, a deposit arrived after.
+        const txs = [...(small ? [tx(tip, 0, "bc1q-a-depositor", 500_000)] : []), tx(tip - age, S - now, LIVE, now)];
+        const reads = at(now + (small ? 500_000 : 0), tip, { txs: history(...txs), changes: signersSince({ body: REC.signer_data }, tookOver) });
+        const reading = await por.readReserve(reads.io);
+        const tag = `${left * 100}% left, payout ${age} blocks ago, signers took over ${tip - tookOver} blocks ago${small ? ", a deposit since" : ""}`;
+        const proven = tip - age > tookOver;
+        if (reading.verified !== proven) { wrong.push(`${tag}: verified ${reading.verified}`); continue; }
+        const audit = por.auditFrom(reading, peg, null, null);
+        if (!reading.verified) {
+          if (!/under half\. An address looks like that while the signers are still moving the reserve to it/.test(reading.why)) wrong.push(`${tag}: "${reading.why}"`);
+          if (/exit hodlmm|\bRED\b/i.test(audit.recommendation)) wrong.push(`${tag}: "${audit.recommendation}"`);
+          continue;
+        }
+        const want = age < N ? "YELLOW" : "RED";
+        if (reading.signal !== want) wrong.push(`${tag}: ${reading.signal}, want ${want}`);
+        if (reading.held_btc !== 2480) wrong.push(`${tag}: held ${reading.held_btc}`);
+        if (/exit hodlmm/i.test(audit.recommendation) !== (want === "RED")) wrong.push(`${tag}: "${audit.recommendation}"`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("an address that is being filled in parts, or never held half, is not read, however old its signers", async () => {
+    const parts = [tx(979_002, 0, "bc1q-old-signers", 40_000_000_000), tx(979_001, 0, "bc1q-old-signers", 30_000_000_000)];
+    const filling = await por.readReserve(at(70_000_000_000, 979_003, { txs: history(...parts), changes: signersSince({ body: REC.signer_data }, 978_999) }).io);
+    expect(filling.verified).toBe(false);
+    // It once held 49%, and lost most of it: still under half, so still no proof either way.
+    const half = await por.readReserve(at(1_000_000, 979_100, { txs: history(tx(979_000, Math.round(S * 0.49), LIVE, 1_000_000)) }).io);
+    expect(half.verified).toBe(false);
+  });
+
+  test("a payout that covers only part of the gap reads RED at once: the rest has no explanation", async () => {
+    const reading = await por.readReserve(at(0, 979_003, { txs: history(tx(979_002, 100_000_000_000, LIVE, 0), tx(978_500, 148_000_000_000, LIVE, 100_000_000_000)) }).io);
+    expect(reading.verified && reading.signal).toBe("RED");
+    expect(por.auditFrom(reading, peg, null, null).recommendation).toContain("with the 1,000 BTC it paid out in the last 24 Bitcoin blocks added back, 40.32%");
+  });
+
+  test("signers that came back find their address emptied by their own last sweep: only what it held since they came back counts", async () => {
+    const mine = { keys: KEYS, threshold: 8 };
+    const swept = history(tx(979_050, 0, "bc1q-old-signers", 10_000_000), tx(978_504, S, LIVE, 0));
+    const back = changes(signerChange(mine, 979_040), signerChange(OTHER, 978_500), signerChange(mine, TOOK_OVER));
+    expect((await por.readReserve(at(10_000_000, 979_100, { txs: swept, changes: back }).io)).verified).toBe(false);
+    // The same history when they never left is the loss it looks like.
+    const never = changes(signerChange(OTHER, 978_600, { tx_status: "abort_by_response" }), signerChange(OTHER, 978_500, { canonical: false }), signerChange(mine, TOOK_OVER));
+    const lost = await por.readReserve(at(10_000_000, 979_100, { txs: swept, changes: never }).io);
+    expect(lost.verified && [lost.signal, lost.since_block]).toEqual(["RED", TOOK_OVER]);
+    // Put in place again, unchanged: they have been there since the first of the two.
+    const again = changes(signerChange({ keys: [...KEYS].reverse(), threshold: 8 }, 979_040), signerChange(mine, TOOK_OVER));
+    const same = await por.readReserve(at(10_000_000, 979_100, { txs: swept, changes: again }).io);
+    expect(same.verified && [same.signal, same.since_block]).toEqual(["RED", TOOK_OVER]);
+    // The same keys with another number that must sign is another address, so another set.
+    const rule = changes(signerChange(mine, 979_040), signerChange({ keys: KEYS, threshold: 7 }, 978_500), signerChange(mine, TOOK_OVER));
+    expect((await por.readReserve(at(10_000_000, 979_100, { txs: swept, changes: rule }).io)).verified).toBe(false);
+  });
+
+  test("the class: any answer about the signers' changes or the older history that does not check is 'could not verify', with the balance and why, never RED", async () => {
+    const mine = { keys: KEYS, threshold: 8 };
+    const gone = history(tx(979_000, S, LIVE, 0));
+    const row = signerChange(mine, TOOK_OVER);
+    const args = row.tx.contract_call.function_args;
+    const withArgs = (function_args: unknown) => changes({ tx: { ...row.tx, contract_call: { ...row.tx.contract_call, function_args } } });
+    const cases: [string, Parameters<typeof recorded>[0]][] = [
+      ["the changes failed", { changes: { failed: "HTTP 503" } }],
+      ["the changes throttled", { changes: { failed: "throttled, HTTP 429" } }],
+      ["the changes not a list", { changes: { body: { results: null } } }],
+      ["no changes listed", { changes: changes() }],
+      ["a null row", { changes: changes(null) }],
+      ["the newest change another set's", { changes: changes(signerChange(OTHER, 978_900), row) }],
+      ["the change's height a string", { changes: changes({ tx: { ...row.tx, burn_block_height: "978000" } }) }],
+      ["the changes out of order", { changes: changes(row, signerChange(mine, TOOK_OVER + 1)) }],
+      ["the change with no arguments", { changes: withArgs(undefined) }],
+      ["the change with one argument", { changes: withArgs([args[0]]) }],
+      ["the keys not a list", { changes: withArgs([args[2], args[1], args[2]]) }],
+      ["the threshold not a number", { changes: withArgs([args[0], args[1], args[1]]) }],
+      ["the keys cut short", { changes: withArgs([{ hex: args[0].hex.slice(0, -4) }, args[1], args[2]]) }],
+      ["a call to another contract", { changes: changes({ tx: { ...row.tx, contract_call: { ...row.tx.contract_call, contract_id: "SP000000000000000000002Q6VF78.pox" } } }) }],
+      ["another function", { changes: changes({ tx: { ...row.tx, contract_call: { ...row.tx.contract_call, function_name: "update-protocol-contract-wrapper" } } }) }],
+      ["a history that does not add up to the balance", { txs: history(tx(979_010, 0, "bc1q-a-depositor", 5_000_000), tx(979_000, S, LIVE, 0)) }],
+      ["Stacks' Bitcoin blocks failed", { blocks: { failed: "HTTP 503" } }],
+      ["the history failed", { txs: () => ({ failed: "HTTP 503" }) }],
+      ["more small payments than eight pages hold", { txs: (_a, after) => ({ body: Array.from({ length: 25 }, (_, i) => ({ ...tx(979_050, 0, "bc1q-a-depositor", 0), txid: `${after ?? ""}${i}`.padStart(64, "0").slice(-64) })) }) }],
+    ];
+    const wrong: string[] = [];
+    for (const [name, over] of cases) {
+      const reading = await por.readReserve(at(0, 979_100, { txs: gone, ...over }).io);
+      const audit = por.auditFrom(reading, peg, null, null);
+      if (reading.verified) { wrong.push(`${name}: verified ${reading.signal}`); continue; }
+      if (!/^the signers' address bc1p\w+ holds 0 BTC against 2,480 sBTC in circulation, under half, and whether it held more before could not be checked: (?:Hiro|mempool\.space|the signers' address|the newest change of sBTC's signers)/.test(reading.why)) wrong.push(`${name}: "${reading.why}"`);
+      if (audit.hodlmm_signal !== "DATA_UNAVAILABLE" || /exit hodlmm|\bRED\b/i.test(audit.recommendation)) wrong.push(`${name}: "${audit.recommendation}"`);
+    }
+    // The same address with every answer clean is RED, so each case above fails for its own fault.
+    const clean = await por.readReserve(at(0, 979_100, { txs: gone }).io);
+    if (!clean.verified || clean.signal !== "RED") wrong.push("the clean answers do not read RED");
+    expect(wrong).toEqual([]);
+  });
+
+  test("a proof on a later page is found, and reading stops there", async () => {
+    const first = Array.from({ length: 25 }, (_, i) => tx(979_100 - i, 0, "bc1q-a-depositor", 1_000));
+    const second = [tx(979_000, S, LIVE, 0), ...Array.from({ length: 24 }, () => tx(978_990, 0, "bc1q-a-depositor", 1_000))];
+    const { asked, io } = at(25_000, 979_100, { txs: (_a, after) => ({ body: after === null ? first : after === first[24].txid ? second : null }) });
+    const reading = await por.readReserve(io);
+    expect(reading.verified && [reading.signal, reading.held_btc]).toEqual(["RED", 2480]);
+    expect(asked.filter((a) => a.startsWith("history")).length).toBe(2);
+  });
+
+  test("the real answers of 26 December: today's signers since 21 December, and the address their predecessors emptied on 16 December", async () => {
+    const set = por.parseSignerSet({ body: DEC26.signer_data });
+    if ("why" in set) throw new Error(set.why);
+    expect([set.keys.length, set.threshold]).toEqual([15, 11]);
+    expect(por.signersAddress(set)).toBe("bc1prteug0t2rlvm8ynl8gdrtzp6gz2wc5ptw6h4fgc55rczg7e9fp3qjxy0sm");
+    expect(por.parseSignersSince({ body: DEC26.signer_changes }, set)).toEqual({ height: 981_095 });
+    const blocks = por.parseStacksBurnBlocks({ body: DEC26.stacks_blocks });
+    expect("heights" in blocks && por.settlingWindow(DEC26.tip, blocks.heights)).toEqual({ from: 981_642, blocks: 24, stalled: 0 });
+
+    // 16 December, between the registry's change (block 980,431) and the sweep (980,435): the new address holds nothing.
+    const later = DEC26.signer_changes.results;
+    const old = DEC26.old_address_history;
+    const oldSet = { body: REC.signer_data };
+    const moving = recorded({ address: (a) => addressBody(0, a), tip: { body: 980_433 }, changes: { body: { results: later.slice(1) } }, signers: signerData(keysOf(later[1]), BigInt(thresholdOf(later[1]))) });
+    const during = await por.readReserve(moving.io);
+    expect(during.verified).toBe(false);
+    if (!during.verified) expect(during.why).toContain("An address looks like that while the signers are still moving the reserve to it");
+
+    // The old address, had its signers still been in charge: what left it is seen, and the sweep reads as one for a day.
+    const swept = (tip: number, changed: unknown[]) => recorded({
+      signers: oldSet, address: (a) => ({ body: { ...DEC26.old_address, address: a } }), tip: { body: tip },
+      changes: { body: { results: changed } }, txs: history(...old),
+    });
+    const soon = await por.readReserve(swept(980_644, later.slice(2)).io);
+    expect(soon.verified && [soon.signal, soon.held_btc, soon.since_block]).toEqual(["RED", 1138.10892742, 971_288]);
+    // With the change that really happened, the registry's answer and the newest change are not the same signers.
+    const real = await por.readReserve(swept(980_644, later.slice(1)).io);
+    expect(real.verified).toBe(false);
+    if (!real.verified) expect(real.why).toContain("the newest change of sBTC's signers Hiro lists is not the set the registry names");
+  });
+});
+
+/** A withdrawal finishes on Stacks, so Bitcoin blocks that pass while Stacks is stopped do not use up its time. */
+describe("the settling window while Stacks is stopped", () => {
+  const peg = por.pegReading({ body: FEEDS.bitflow }, { body: FEEDS.coingecko }, NOW_S);
+  const run = (from: number, n: number) => Array.from({ length: n }, (_, i) => from - i);
+
+  /** The rule written the long way: every Bitcoin block from the tip down, the long runs without a Stacks block struck out. */
+  function byHand(tip: number, heights: number[]): { from: number; blocks: number; stalled: number } | null {
+    const made = new Set(heights);
+    const oldest = heights[heights.length - 1] ?? Infinity;
+    let counted = 0;
+    let stalled = 0;
+    for (let h = tip; h >= oldest;) {
+      if (made.has(h)) { if (++counted === N) return { from: h, blocks: tip - h + 1, stalled }; h--; continue; }
+      let empty = 0;
+      while (h - empty >= oldest && !made.has(h - empty)) empty++;
+      if (empty > por.RESERVE_STALL_BLOCKS) { stalled += empty; h -= empty; continue; }
+      for (let i = 0; i < empty; i++, h--) if (++counted === N) return { from: h, blocks: tip - h + 1, stalled };
+    }
+    return null;
+  }
+
+  test("the class: gaps of every length, anywhere, during the stall and after it, against the rule written the long way", () => {
+    const wrong: string[] = [];
+    // The same made-up numbers on every run.
+    let roll = 7;
+    const next = (n: number) => { roll = (roll * 1103515245 + 12345) % 2147483648; return Math.floor((roll / 2147483648) * n); };
+    for (let round = 0; round < 3000; round++) {
+      const tip = 979_000;
+      const heights: number[] = [];
+      let h = tip + 1 - next(2) * next(20);
+      for (let i = 0; i < 30; i++) { h -= 1 + (next(4) === 0 ? next(3) : 0) + (next(25) === 0 ? next(40) : 0); heights.push(h); }
+      // Hiro is sometimes a block ahead of mempool.space.
+      if (heights[0] === tip && next(3) === 0) heights.unshift(tip + 1);
+      const got = por.settlingWindow(tip, heights);
+      const want = byHand(tip, heights.filter((x) => x <= tip));
+      if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${heights.join()}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+  });
+
+  test("ordinary blocks with no Stacks block, up to six in a row, never widen it; seven do", () => {
+    const every = run(979_000, 30);
+    expect(por.settlingWindow(979_000, every)).toEqual({ from: 978_977, blocks: 24, stalled: 0 });
+    expect(por.settlingWindow(979_000, [979_000, ...run(978_993, 29)])).toEqual({ from: 978_977, blocks: 24, stalled: 0 });
+    expect(por.settlingWindow(979_000, [979_000, ...run(978_992, 29)])).toEqual({ from: 978_970, blocks: 31, stalled: 7 });
+    expect(por.settlingWindow(979_000, run(978_990, 30))).toEqual({ from: 978_967, blocks: 34, stalled: 10 });
+  });
+
+  test("two withdrawals paid out, then Stacks stops for 60 Bitcoin blocks: YELLOW throughout and for as long after, with the stop said; then RED", async () => {
+    const wrong: string[] = [];
+    const paidAt = DEC4.height;
+    const stop = paidAt + 2;
+    const back = stop + 61;
+    for (const tip of [stop, stop + 5, stop + 7, stop + 30, stop + 60, back, back + 20, back + 21, back + 22, back + 40]) {
+      const made = [...run(tip, Math.max(0, tip - back + 1)), ...run(stop, 40)].slice(0, 30);
+      const reading = await por.readReserve(recorded({
+        supply: supplyOf(DEC4.supply), address: (a) => addressBody(DEC4.balance, a), tip: { body: tip },
+        txs: history(tx(paidAt, DEC4.payout)), blocks: stacksBlocks(made),
+      }).io);
+      if (!reading.verified) { wrong.push(`${tip - stop} after the stop: not verified, ${reading.why}`); continue; }
+      // Blocks that count since the payout: the three to the stop, and those since Stacks came back.
+      const want = 2 + (tip >= back ? tip - back + 1 : 0) < N ? "YELLOW" : "RED";
+      if (reading.signal !== want) wrong.push(`${tip - stop} after the stop: ${reading.signal}, want ${want}`);
+      const said = por.auditFrom(reading, peg, null, null).recommendation;
+      const stopped = tip - stop > 6 && want === "YELLOW";
+      if (stopped && !/\(no Stacks block was reported for \d+ of them, and no withdrawal can finish without one\)/.test(said)) wrong.push(`${tip - stop} after the stop: "${said}"`);
+      if (stopped && !said.includes("Once Stacks has kept up with 24 Bitcoin blocks after those payouts they no longer count")) wrong.push(`${tip - stop} after the stop: "${said}"`);
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
+/** "Every source answered" over a reserve that reads RED would look like good news. */
+describe("doctor says what the reserve reads, not only that it could be read", () => {
+  const ok = [{ name: "a source", ok: true, detail: "fine" }];
+  const at = async (ratio: number) => por.readReserve(recorded({ address: (a) => addressBody(satsFor(ratio), a) }).io);
+  test("GREEN is ok, YELLOW a warning, RED critical, no reading degraded, each with its signal and its words", async () => {
+    const green = por.doctorReport(ok, await at(1));
+    expect([green.status, green.hodlmm_signal]).toEqual(["ok", "GREEN"]);
+    expect(green.message).toContain("The sBTC reserve reads GREEN: fully backed.");
+    const yellow = por.doctorReport(ok, await at(0.997));
+    expect([yellow.status, yellow.hodlmm_signal]).toEqual(["warning", "YELLOW"]);
+    expect(yellow.message).toContain("The sBTC reserve reads YELLOW: ");
+    const red = por.doctorReport(ok, await at(0.9));
+    expect([red.status, red.hodlmm_signal]).toEqual(["critical", "RED"]);
+    expect(red.message).toContain("The sBTC reserve reads RED: BTC reserve covers only 90.00% of circulating sBTC");
+    const none = por.doctorReport([{ ...ok[0], ok: false }], await at(0.2));
+    expect([none.status, none.hodlmm_signal]).toEqual(["degraded", "DATA_UNAVAILABLE"]);
+    expect(none.message).not.toMatch(/The sBTC reserve reads/);
+    // A source down does not hide a RED that was read.
+    const both = por.doctorReport([{ ...ok[0], ok: false }], await at(0.9));
+    expect(both.hodlmm_signal).toBe("RED");
+    expect(both.message).toContain("reads RED");
   });
 });
 

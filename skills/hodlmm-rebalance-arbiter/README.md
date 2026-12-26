@@ -42,7 +42,7 @@ v2 note: The original submission included a third signal (Bitcoin tenure timing)
 
 - **Read-only**, never executes transactions, never moves funds
 - **Fail-safe default**: missing or stale data pushes toward WAIT or DEGRADED, never toward REBALANCE
-- **Double YELLOW = WAIT**: one caution signal is acceptable; two simultaneous caution signals defer action
+- ~~**Double YELLOW = WAIT**: one caution signal is acceptable; two simultaneous caution signals defer action~~ (original submission only; the reserve at YELLOW alone now blocks a needed rebalance)
 - **Silence locks the gate**: 2 positive signals required to unlock REBALANCE
 - **No API keys required**: all data from public endpoints
 - **Structured exit codes**: 0 (rebalance/in_range), 1 (blocked), 3 (degraded/error)
@@ -265,7 +265,7 @@ Frontmatter manually verified against registry spec:
 
 - **Read-only**, never constructs transactions, never moves funds, never accesses private keys
 - **Fail-safe**: missing/stale/malformed data always pushes toward BLOCKED or DEGRADED, never REBALANCE
-- **Double YELLOW = BLOCKED**: one caution signal is tolerable; two simultaneous means environment is degrading
+- ~~**Double YELLOW = BLOCKED**: one caution signal is tolerable; two simultaneous means environment is degrading~~ (original submission only; the reserve at YELLOW alone now blocks a needed rebalance)
 - **Silence locks the gate**: 3 positive signals required to unlock REBALANCE
 - **No credentials**: all data from public endpoints (Bitflow, Hiro, mempool.space)
 - **30s timeout** on all API calls with AbortController

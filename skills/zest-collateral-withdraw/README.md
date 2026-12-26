@@ -135,6 +135,6 @@ Nineteen cases against recorded chain reads: the owner's plan built exactly, the
 ## Safety notes
 
 - Never signs, never broadcasts, holds no key. There is no `run` command.
-- Mainnet only. Reads through `HIRO_API` when set (SmartX points it at its keyed Hiro proxy), otherwise `https://api.hiro.so`.
+- Mainnet only. Reads through `HIRO_API` when set (SmartX points it at its keyed Hiro proxy), otherwise `https://api.hiro.so`. It must be https, or http on the same machine; anything else stops the skill.
 - Refuses any account with a loan rather than guess a price.
 - Refuses a Zest market it has not been checked against, so a Zest upgrade stops it instead of building a transaction that aborts.

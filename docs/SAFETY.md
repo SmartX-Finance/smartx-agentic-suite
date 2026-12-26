@@ -20,13 +20,15 @@ When a price feed is stale, an API is unreachable, or a peg check cannot complet
 
 A missing signal is not read as an alarm either. A reserve that cannot be verified is never reported as RED or as a percentage, never stops a withdrawal, a repayment or the engine's emergency exit, and never by itself triggers `hodlmm-emergency-exit`.
 
+Where the chain is read from is checked too. The skills that let whoever runs them choose that address (`HIRO_API`) take only https, or http to the same machine, and stop before reading otherwise: over plain http anyone on the way could change what a person is told they hold and what they are asked to sign.
+
 This is deliberate and it costs opportunities. It also means an agent operating unattended cannot be walked into a bad position by a degraded data source, which is the failure mode that actually destroys capital.
 
 ## 3. Peg verification before capital deployment
 
 **`sbtc-proof-of-reserve` is the pre-flight check for anything touching sBTC.**
 
-It builds the signers' P2TR address from the signer set in the Stacks registry, as sBTC itself does, compares real on-chain BTC backing against circulating supply, and returns a 0 to 100 peg health score with a GREEN, YELLOW or RED verdict. When an answer does not check, it says it could not verify, with the reason and no score. Other skills consume that verdict rather than assuming the peg holds. `hodlmm-emergency-exit` composes it with bin drift to decide whether to withdraw entirely.
+It builds the signers' P2TR address from the signer set in the Stacks registry, as sBTC itself does, compares real on-chain BTC backing against circulating supply, and returns a 0 to 100 peg health score with a GREEN, YELLOW or RED verdict. When an answer does not check, it says it could not verify, with the reason and no score. An address holding under half the supply reads RED only when its own history shows it held at least half since its signers took over; otherwise it may be one the signers are still filling, and it is not read. Other skills consume that verdict rather than assuming the peg holds. `hodlmm-emergency-exit` composes it with bin drift to decide whether to withdraw entirely.
 
 ## 4. Post-conditions on write paths
 

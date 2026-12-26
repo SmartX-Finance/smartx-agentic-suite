@@ -91,7 +91,7 @@ withdraw zest                        # recover sBTC
 - **Safety pipeline enforced on every write**: Scout -> PoR -> Guardian -> Executor
 - **PoR RED blocks every write that adds sBTC exposure**: suggests emergency withdrawal
 - **PoR DATA_UNAVAILABLE blocks every write that adds sBTC exposure**: says the reserve could not be verified and why, and suggests nothing; it is not a finding that sBTC is unbacked
-- **PoR YELLOW blocks every write that adds sBTC exposure** until the reserve recovers. A withdrawal still settling reads YELLOW, never RED: sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks as withdrawals still settling
+- **PoR YELLOW blocks every write that adds sBTC exposure** until the reserve recovers. A withdrawal still settling reads YELLOW, never RED: sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks as withdrawals still settling (blocks that pass while Stacks is stopped do not count)
 - **`withdraw` and `repay` go through on any PoR signal**: they only take sBTC exposure away
 - **Emergency bypasses BOTH the Guardian and PoR**, deliberately: it returns before either is reached, because a reserve failure is exactly when somebody needs to get out
 - **Post-conditions on all call_contract writes**: prevents unexpected token transfers

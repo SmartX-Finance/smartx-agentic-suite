@@ -95,7 +95,7 @@ layer enforce the same safety invariants.
 
 1. **`--confirm` dry-run gate**: without `--confirm`, every write command returns a preview marked `[DRY RUN]`; with it, the same instructions come back as final. Either way they are unsigned: the engine never signs, and only the wallet holder can.
 2. **Guardian (5 gates)**: pool-vs-market divergence <=0.5%, 24h volume >=$10K, gas <=50 STX, a 4h cooldown after any rebalance that blocks every write and not only rebalancing, and a fifth row reporting whether prices were checked. Relay health is checked at the MCP runtime layer. A failure of any of the first four blocks the write; the prices row reads PASS or NOTE and never refuses on its own.
-3. **PoR (Proof of Reserve)**: sBTC reserve ratio check. GREEN lets a write on to the guardian, and `withdraw` and `repay` go on to it whatever the reserve reads, since they only take sBTC exposure away. Every other write is refused on YELLOW (99.5-99.9%), on RED (<99.5%, verified), which recommends an emergency withdrawal, and on a reserve that could not be verified (DATA_UNAVAILABLE), which says why and recommends nothing: it is not a finding that sBTC is unbacked. sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks as withdrawals still settling: payouts that cover the whole gap read YELLOW, said as recent payouts that look like a withdrawal settling but cannot yet be told apart from a loss, and only what they leave under 99.5% is RED. A drain is itself a payout: it can read YELLOW while it is under 24 blocks old, never GREEN; once it is older it counts in full, so a drain that leaves the address under 99.5% reads RED unless other payouts still inside the window cover it.
+3. **PoR (Proof of Reserve)**: sBTC reserve ratio check. GREEN lets a write on to the guardian, and `withdraw` and `repay` go on to it whatever the reserve reads, since they only take sBTC exposure away. Every other write is refused on YELLOW (99.5-99.9%), on RED (<99.5%, verified), which recommends an emergency withdrawal, and on a reserve that could not be verified (DATA_UNAVAILABLE), which says why and recommends nothing: it is not a finding that sBTC is unbacked. sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks as withdrawals still settling: payouts that cover the whole gap read YELLOW, said as recent payouts that look like a withdrawal settling but cannot yet be told apart from a loss, and only what they leave under 99.5% is RED. A drain is itself a payout: it can read YELLOW while it is under 24 blocks old, never GREEN; once it is older it counts in full, so a drain that leaves the address under 99.5% reads RED unless other payouts still inside the window cover it. Bitcoin blocks that pass while Stacks is stopped (more than 6 in a row with no Stacks block) do not count towards the 24, since no withdrawal can finish without one.
 4. **YTG economics**: reports 7-day projected yield against the gas estimate on every deploy. Informs, never blocks: whether a small return is worth a fee is the holder's judgement.
 5. **Crypto self-test**: every reserve check first derives the signers' address for sBTC's own 2-of-3 test key set and compares it with the address sBTC publishes for it. A mismatch or a throw is `DATA_UNAVAILABLE`, so a broken derivation can never read some other address's balance. `doctor` runs the same test as its first check.
 
@@ -105,7 +105,7 @@ layer enforce the same safety invariants.
 - The minimum received takes each coin at its checked price, so 1,000 USDCx into USDh checked at $0.9866 must bring at least about 1,008.5 USDh at 0.5%, not 995. A dollar coin with no checked price (USDCx, USDh, aeUSDC; aeUSDC never has one) is taken at $1, and the swap's own description says so. The minimum is never above what the prices used imply less the slippage. The only swap first routes today are USDCx to USDh (Hermetica) and USDCx to aeUSDC (Granite), all dollar coins, so no swap first deposit is refused for a missing price; the refusal for a coin with no checked price that is not a dollar coin applies to no route today. An amount too small to set a minimum at all is refused as too small.
 - Hermetica unstake waits a cooldown Hermetica sets per address, up to 30 days: the engine reads it for the wallet on every scan, states it, and provides claim instructions.
 - Granite LP accepts **aeUSDC only** (not sBTC). Engine correctly routes aeUSDC to Granite.
-- Signer rotation guard: the signers' address holding under 50% of the supply is DATA_UNAVAILABLE, not a false RED: that is how an address looks while the signers move the reserve to it, and anyone can send dust to an address. The cost: a real loss of more than half would read the same way, which still refuses every write that adds sBTC exposure.
+- Signer rotation guard: the signers' address holding under 50% of the supply is DATA_UNAVAILABLE, not a false RED: that is how an address looks while the signers move the reserve to it, and anyone can send dust to an address. The exception is an address whose own history shows it held at least half since its current signers took over: what it held has left it, so it reads YELLOW while that payout is under 24 blocks old and RED after, with `held_btc` saying how much it held.
 - Engine outputs unsigned transaction instructions: it holds no keys and never signs or broadcasts.
 
 ## Output contract
@@ -117,7 +117,7 @@ All commands output JSON to stdout:
   "status": "ok" | "degraded" | "preview" | "refused" | "partial" | "error",
   "command": "scan" | "deploy" | "withdraw" | "rebalance" | "migrate" | "emergency",
   "scout": { "status", "wallet", "available", "balances" (9 tokens), "positions" (4 protocols), "options" (3-tier, each with ytg_ratio + ytg_profitable), "best_move", "break_prices", "data_sources" },
-  "reserve": { "signal": "GREEN|YELLOW|RED|DATA_UNAVAILABLE", "reserve_ratio", "score", "sbtc_circulating", "btc_reserve", "signer_address", "recommendation" },
+  "reserve": { "signal": "GREEN|YELLOW|RED|DATA_UNAVAILABLE", "reserve_ratio", "score", "sbtc_circulating", "btc_reserve", "signer_address", "held_btc", "recommendation" },
   "guardian": { "can_proceed", "refusals", "slippage", "volume", "gas", "cooldown", "prices" },
   "action": { "description", "txids", "details": { "instructions": [...] } },
   "refusal_reasons": ["..."],
@@ -308,7 +308,7 @@ All 4 protocols have **zero trait_reference** requirements in their write paths.
 | >= 99.9% | GREEN | Plan writes normally |
 | 99.5-99.9%, counting payouts of the last 24 Bitcoin blocks | YELLOW | Refuse writes that add sBTC exposure; withdraw and repay go through |
 | < 99.5% after that count | RED | Refuse writes that add sBTC exposure, emergency withdrawal recommended; withdraw and repay go through |
-| < 50%, or not verified | DATA_UNAVAILABLE | Refuse writes that add sBTC exposure, say why; no withdrawal advice; withdraw and repay go through |
+| Not verified, or < 50% with no proof the address held more since its signers took over | DATA_UNAVAILABLE | Refuse writes that add sBTC exposure, say why; no withdrawal advice; withdraw and repay go through |
 
 ## Emergency Exit Coverage
 
@@ -318,7 +318,7 @@ All 4 protocols have **zero trait_reference** requirements in their write paths.
 | sBTC peg break | PoR: reserve ratio < 99.5% after payouts still settling | Withdraw all 4 protocols |
 | Hermetica unstake | Manual | `staking-v1-1.unstake` + claim after the wallet's cooldown |
 | Zest rate drops | Scout: live utilization read | `zest_withdraw` + redeploy |
-| Signer key rotation | PoR: the signers' address holds < 50% | DATA_UNAVAILABLE flag |
+| Signer key rotation | PoR: the signers' address holds < 50% and is not known to have held more | DATA_UNAVAILABLE flag |
 
 ## Known constraints
 

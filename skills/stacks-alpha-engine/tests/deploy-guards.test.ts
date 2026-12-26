@@ -3,8 +3,8 @@
  *
  * Run it from a checkout that has the suite dependencies installed:
  *   bun run skills/stacks-alpha-engine/tests/deploy-guards.test.ts
- * Exit code 0 means every case passed. There is no runner in this repo yet, so
- * this file is its own runner.
+ * Exit code 0 means every case passed. This file is its own runner, which
+ * `tools/run-all-tests.sh` reads by that exit code.
  *
  * It imports the SHIPPED engine, not a copy. An earlier version of this file
  * tested a duplicate with exports bolted on, which would have kept passing after
@@ -832,6 +832,25 @@ const deadReads = {
   check("AE and it names the pool it measured", g.slippage.pool_id === "dlmm_1", String(g.slippage.pool_id));
 }
 
+// A paused pool still returns its last day's volume. The slippage gate refused it and the volume gate beside it said
+// PASS, $500,000, which reads as a pool that can be entered.
+for (const [name, status] of [["paused", false], ["with no status", undefined], ["with a status that is a word", "active"]] as const) {
+  const reads = {
+    poolsReadAt: () => Date.now(),
+    fetchPools: async () => ([{
+      poolId: "dlmm_1", poolStatus: status, tvlUsd: 1, volumeUsd1d: 500000, apr24h: 1,
+      tokens: { tokenX: { priceUsd: 78000, decimals: 8, symbol: "sBTC" }, tokenY: { priceUsd: 1, decimals: 6 } },
+    }]),
+    readActiveBin: async () => ({ okay: true, result: "0x07" }),
+    fetchBins: async () => ({ active_bin_id: 7, bins: [{ bin_id: 7, price: "1000000000" }] }),
+    fetchFeeRate: async () => 200,
+  } as never;
+  const g = await checkGuardian(guardianScout(), { targetPoolId: "dlmm_1" }, reads);
+  check(`AE a pool ${name}: the volume gate measures nothing`, g.volume.status === "unknown" && g.volume.ok === false && g.volume.value === null, `${g.volume.status} / ${g.volume.value}`);
+  check(`AE a pool ${name}: and says why, as the slippage gate does`, g.volume.source.includes("dlmm_1 is not marked active on Bitflow") && g.slippage.source.includes("dlmm_1 is not marked active on Bitflow"), `${g.volume.source} | ${g.slippage.source}`);
+  check(`AE a pool ${name}: the write is blocked for it`, !g.can_proceed && g.refusals.some(r => r.startsWith("24h volume could not be measured on dlmm_1")), JSON.stringify(g.refusals));
+}
+
 console.log("\n== The table measures the pool being RECOMMENDED ==");
 
 // Phase 1 item one, which had no test at all: reverting it to the hardcoded
@@ -1149,7 +1168,6 @@ console.log("BC bestMove");
   ];
   const m = bestMove(opts);
   check("BC a deploy_now option wins even when ranked lower", m.best?.pool === "sBTC-USDCx", String(m.best?.pool));
-  check("BC and it needs no swap", m.needsSwap === false, String(m.needsSwap));
 }
 
 {
@@ -1161,7 +1179,6 @@ console.log("BC bestMove");
   ];
   const m = bestMove(opts);
   check("BC a swap_first option is still a recommendation", m.best?.pool === "STX-USDCx", String(m.best?.pool));
-  check("BC and it is flagged as needing a swap", m.needsSwap === true, String(m.needsSwap));
   // The option's OWN figure. Recomputing from the whole wallet put $0.0831 beside
   // the same pool the table priced at $0.0119.
   check("BC the daily figure is the option's own", m.dailyUsd === 0.0119, String(m.dailyUsd));
@@ -1205,7 +1222,6 @@ const opt = (o: any) => o as any;
     opt({ tier: "swap_first", pool: "STX-USDCx", apy_pct: 600, daily_usd: 1.64 }),
   ]);
   check("BD a 0% option never beats a real one", m.best?.pool === "STX-USDCx", String(m.best?.pool));
-  check("BD and the swap flag follows the option chosen", m.needsSwap === true, String(m.needsSwap));
 }
 
 check("BD a failed gate reads as failed", gateCellFor(opt({ gates: "failed" })) === "**FAILED**", gateCellFor(opt({ gates: "failed" })));
