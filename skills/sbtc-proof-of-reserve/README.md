@@ -155,7 +155,9 @@ Frontmatter manually verified against registry spec:
 - The peg compares Bitflow's sBTC price with CoinGecko's Bitcoin price, only when the two agree within 3%. The thin sBTC/pBTC pool is no longer read.
 - `import.meta.main` guard means importing `runAudit()` as a module does not trigger CLI side effects.
 
-## PR Description
+## History: the original submission (PR #97), kept as a record
+
+Everything below this heading is the competition submission as it was written, kept as a record. It does not describe the skill today: [SKILL.md](SKILL.md) and [AGENT.md](AGENT.md) do. A line that no longer holds is struck through where it stands, with today's rule beside it.
 
 ## Skill Name
 
@@ -203,9 +205,9 @@ This skill is part of the Micro Basilisk "Defense-in-Depth" strategy:
 |-------|------|--------|
 | `hodlmm-bin-guardian` | **Detect**: are bins in range? | Day 3 winner (bff-skills PR #39, merged; registry PR [aibtcdev/skills#265](https://github.com/aibtcdev/skills/pull/265)) |
 | `sbtc-proof-of-reserve` | **Assess**: is sBTC fully backed? | This PR (#97, Arc approved) |
-| `hodlmm-emergency-exit` | **Act**: remove liquidity when unsafe | PR #100 (Day 5 submission) |
+| `hodlmm-emergency-exit` | **Act**: ~~remove liquidity when unsafe~~ (original submission only; today it prepares a withdrawal only when the reserve is verified below its backing, or bins are out of range too long) | PR #100 (Day 5 submission) |
 
-Together, these three skills form a complete autonomous LP protection pipeline: **detect → assess → act**. The emergency exit skill (PR #100) imports `runAudit()` from this skill to trigger withdrawals when the reserve signal is RED.
+Together, these three skills form a complete autonomous LP protection pipeline: **detect → assess → act**. The emergency exit skill (PR #100) imports `runAudit()` from this skill ~~to trigger withdrawals when the reserve signal is RED~~ (original submission only; today only a reserve verified below its backing is an exit on reserve grounds, and one missing from its address or not verified is a warning to add nothing).
 
 ## Registry compatibility checklist
 
@@ -219,6 +221,8 @@ Together, these three skills form a complete autonomous LP protection pipeline: 
 - [x] Error output uses `{ "error": "descriptive message" }` format
 
 ## Smoke test results
+
+*The outputs below are the original submission's, from April 2026: the address, the checks and the wording have all changed since. [SKILL.md](SKILL.md) shows today's output.*
 
 **doctor**
 
@@ -297,14 +301,14 @@ Frontmatter manually verified against registry spec:
 
 - Read-only, no transactions submitted, no funds moved.
 - Mainnet only. All endpoints target Bitcoin and Stacks mainnet production infrastructure.
-- Returns `DATA_UNAVAILABLE` (treated as RED) if any data source is unreachable, never returns a false `GREEN`.
+- Returns `DATA_UNAVAILABLE` ~~(treated as RED)~~ (original submission only; today could not verify is never treated as RED and never a reason to exit: add nothing until it reads) if any data source is unreachable, never returns a false `GREEN`.
 - `status` field guaranteed to agree with `hodlmm_signal` via signal-floor clamp (v2 fix #1).
 - CoinGecko used only for BTC/USD display: core reserve ratio computed from on-chain data only.
 - CoinGecko 429 rate limit handled with 1s retry backoff (v2 fix #5).
 
 ## Known constraints or edge cases
 
-- `reserve_ratio` returns `0` (not `null`) when sBTC supply is 0: triggers `RED` signal (safe default).
+- ~~`reserve_ratio` returns `0` (not `null`) when sBTC supply is 0: triggers `RED` signal (safe default).~~ (original submission only; today a supply of 0, or one that cannot be read, is `DATA_UNAVAILABLE` with `reserve_ratio: null`, never `RED`)
 - CoinGecko free tier: 10-30 req/min. In multi-agent hot-loop scenarios, the 429 retry handles rate limits but sustained abuse will degrade to `DATA_UNAVAILABLE`.
 - Bitflow sBTC/pBTC pool is the preferred price source. If unavailable, falls back to sBTC/STX derived via CoinGecko STX/USD: slightly less accurate.
 - `import.meta.main` guard means importing `runAudit()` as a module does not trigger CLI side effects.

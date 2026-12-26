@@ -71,7 +71,7 @@ The exit decision is derived from the sBTC reserve signal and bin position:
 | GREEN | No (>2h) | EXIT | Out of range too long. Withdraw. |
 | YELLOW | No position, in range, or out of range < 2h | WARN | Under full backing, often a withdrawal still settling; the reason says how far and what recent payouts explain. Do not add liquidity. Not a reason to exit. |
 | YELLOW | No (>2h) | EXIT | Out of range too long, on range grounds; the YELLOW reading is said beside it. |
-| RED | Any | EXIT | Reserve verified below its backing. Withdraw immediately. |
+| RED, `reserve_left_address: false` | Any | EXIT | Reserve verified below its backing. Withdraw immediately. |
 | RED, `reserve_left_address: true` | No position, in range, or out of range < 2h | WARN | Reserve missing from the signers' address: gone, or moved where the check does not look. Do not add liquidity, and look for word from sBTC. Not by itself a reason to exit. |
 | RED, `reserve_left_address: true` | No (>2h) | EXIT | Out of range too long, on range grounds; the missing reserve is said beside it. |
 | DATA_UNAVAILABLE | No position, in range, or out of range < 2h | WARN | Reserve could not be verified. Do not add liquidity. Not a reason to exit. |
@@ -122,7 +122,7 @@ Always return strict JSON. Never return partial JSON or plain text.
 {
   "status": "success",
   "decision": "EXIT",
-  "action": "EXIT, Reserve signal RED: the sBTC reserve was verified below its backing (reserve_ratio: 0.993, score: 0)",
+  "action": "[CRITICAL] HODLMM Exit Triggered: Reserve signal RED: the sBTC reserve was verified below its backing (reserve_ratio: 0.993, score: 0)",
   "data": {
     "reserve_audit": { "status": "critical", "score": 0, "hodlmm_signal": "RED", "reserve_ratio": 0.993, "..." : "..." },
     "position_check": {
@@ -132,7 +132,7 @@ Always return strict JSON. Never return partial JSON or plain text.
       "user_bins": [500, 504, 508],
       "user_bin_count": 3
     },
-    "exit_reason": "Reserve signal RED: the sBTC reserve was verified below its backing",
+    "exit_reason": "Reserve signal RED: the sBTC reserve was verified below its backing (reserve_ratio: 0.993, score: 0)",
     "refusal_reasons": [],
     "mcp_commands": [
       {
@@ -161,11 +161,11 @@ Always return strict JSON. Never return partial JSON or plain text.
 {
   "status": "blocked",
   "decision": "EXIT",
-  "action": "EXIT BLOCKED, Exit cooldown active (15 min remaining)",
+  "action": "EXIT BLOCKED: Exit cooldown active (15 min remaining)",
   "data": {
-    "reserve_audit": { "status": "critical", "score": 0, "hodlmm_signal": "RED", "..." : "..." },
+    "reserve_audit": { "status": "critical", "score": 0, "hodlmm_signal": "RED", "reserve_ratio": 0.993, "..." : "..." },
     "position_check": { "has_position": true, "in_range": true, "..." : "..." },
-    "exit_reason": "Reserve signal RED: the sBTC reserve was verified below its backing",
+    "exit_reason": "Reserve signal RED: the sBTC reserve was verified below its backing (reserve_ratio: 0.993, score: 0)",
     "refusal_reasons": ["Exit cooldown active (15 min remaining)"],
     "mcp_commands": [],
     "cooldown_ok": false,

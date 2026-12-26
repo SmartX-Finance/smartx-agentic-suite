@@ -12,16 +12,19 @@
  * What it reads: every .md file in the library outside node_modules. What it checks: a sentence, list item or table
  * row that names RED beside a word for leaving must also say which RED, by naming the missing reserve or by limiting
  * itself to one verified below its backing. RED counts as named by its word or by its line (99.5%, 0.995, a peg break,
- * sBTC under or below its backing). Leaving counts as exit, emergency, get out, withdraw all, remove liquidity, unwind,
- * pull and leave. A sentence of six words or fewer that says to leave straight after one that names RED is read with
- * it.
+ * sBTC under or below its backing, the signers' address under half or under 50%). Leaving counts as exit, emergency,
+ * get out, withdraw all, withdraw everything, remove liquidity, take liquidity out, close the position, unwind, pull
+ * and leave. A sentence of six words or fewer that says to leave straight after one that names RED is read with it.
  *
  * It checks words, so it is a guard and not a proof. A statement that ties RED to leaving with none of these words
  * passes, and so does one that spreads the two over longer sentences, over two lines, or over a table's heading and
- * its row. The manuals still have to be read.
+ * its row. It does not hold "could not verify" (DATA_UNAVAILABLE) to the same rule: every manual sentence that names
+ * it beside a word for leaving denies the link, in a dozen different shapes, and excusing them all would take a
+ * pattern loose enough to excuse a wrong one. The manuals still have to be read.
  *
- * Two manuals keep an older submission as a record below a notice. The record is not held to the rule; the notice
- * above it is held to saying both kinds.
+ * Two manuals keep an older submission as a record below a notice. The record is held to the rule like any other
+ * text, so a line of it that ties RED to leaving has to say, where it stands, what the rule is today. The notice above
+ * it is held to saying both kinds.
  */
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
@@ -31,30 +34,37 @@ const ROOT = new URL("../", import.meta.url).pathname;
 const manuals = readdirSync(ROOT, { recursive: true }).map(String)
   .filter((f) => f.endsWith(".md") && !/(?:^|\/)node_modules\//.test(f)).sort();
 
-/** Where a manual's record of an older submission starts. Above it is today's text, with the notice. */
+/** The manuals that keep an older submission as a record, and the heading the record starts at. */
 const RECORD_FROM: Record<string, string> = {
   "skills/hodlmm-emergency-exit/README.md": "\n## History: the Day 5 submission\n",
-  "skills/sbtc-proof-of-reserve/README.md": "\n## PR Description\n",
+  "skills/sbtc-proof-of-reserve/README.md": "\n## History: the original submission (PR #97), kept as a record\n",
 };
 
 /**
  * Words for leaving a position on the reserve's account. Not `withdraw` alone, the engine's command, which goes through
  * on every reading; and not "a withdrawal" alone, which in these manuals is mostly an sBTC withdrawal still settling.
  */
-const LEAVING = /\b(?:exit(?:s|ed|ing)?|emergency|withdraw immediately|withdraw (?:from )?all|trigger withdrawals|withdrawal (?:recommended|commands?|ready)|get out|remov(?:e|es|ed|ing) (?:all |the |your )?liquidity|unwind(?:s|ing)?|pull(?:s|ed|ing)?|leav(?:e|es|ing))\b/i;
+const LEAVING = /\b(?:exit(?:s|ed|ing)?|emergency|withdraw immediately|withdraw (?:from )?all|withdraw everything|trigger(?:s|ed|ing)? (?:a |the )?withdrawals?|withdrawal (?:recommended|commands?|ready)|get out|remov(?:e|es|ed|ing) (?:all |the |your )?liquidity|tak(?:e|es|ing) (?:all |the |your )?liquidity out|clos(?:e|es|ing) (?:the|your) position|unwind(?:s|ing)?|pull(?:s|ed|ing)?|leav(?:e|es|ing))\b/i;
 /**
- * Leaving said as what a reading is not, or as what is left behind: "not a reason to exit", "never an exit", "no
- * withdrawal advice", "nothing here says to exit", "leaves the address under 99.5%". Taken out before LEAVING is
- * looked for.
+ * Leaving said as what a reading is not: "not a reason to exit", "never advice to leave", "not to exit", "never an
+ * exit", "no withdrawal advice", "nothing here says to exit". A bare "not" or "never" before the word is not enough:
+ * it needs "reason", "advice", "finding" or "to" between them. Taken out before LEAVING is looked for.
  */
-const NOT_LEAVING = /\b(?:not|never|nor)(?: by itself| on its own| in itself| on that alone)?(?: a| an| any)?(?: reason| advice| finding)?(?: to| that says to)? (?:exit|leave|withdraw all)\b(?: on (?:this|that) alone)?|\b(?:never|not|no)(?: advises?| suggests?)? an? (?:exit|withdrawal)\b|\bno (?:withdrawal|exit)(?: advice| is (?:advised|suggested))?\b|\bnothing here says to exit\b|\bdo not (?:exit|leave) on (?:this|that) alone\b|\bleav(?:e|es|ing) (?:none|nothing|it|the position|the withdrawal|a few|the far bin|the payouts|all \d+ cases|under|the address under)\b/gi;
+const NOT_LEAVING = /\b(?:not|never|nor)(?: by itself| on its own| in itself| on that alone)?(?: a| an| any)?(?: (?:reason|advice|finding)(?: to| that says to)?| to) (?:exit|leave|withdraw all)\b(?: on (?:this|that) alone)?|\b(?:never|not|no)(?: advises?| suggests?)? an? (?:exit|withdrawal)\b|\bno (?:withdrawal|exit)(?: advice| is (?:advised|suggested))?\b|\bnothing here says to exit\b/gi;
+/**
+ * "Leave" said of what payouts leave behind, not of going: "only what they leave under 99.5% is RED", "a drain that
+ * leaves the address under 0.995". No other left-behind phrase is excused: "leave the position", "leave it" and "leave
+ * nothing" count as leaving.
+ */
+const LEFT_BEHIND = /\bleav(?:e|es|ing) (?:the address )?under\b/gi;
 /** RED said as what a reading is not: "never RED", "not a false `RED`", "never reported as RED". */
 const NOT_RED = /\b(?:never|not)(?: a| reported as| read as)?(?: false)? `?RED\b`?/g;
 /**
- * RED named by the line it sits under and not by its word: 99.5%, 0.995, a peg break, sBTC under or below its backing.
+ * RED named by the line it sits under and not by its word: 99.5%, 0.995, a peg break, sBTC under or below its backing,
+ * and the signers' address holding under half or under 50% of the supply.
  * "At least 99.5% of the shares" is the move skill's floor on a leg, not the reserve.
  */
-const RED_LINE = /99\.5 ?%(?! of the shares)|\b0\.995\b|\bpeg break|\b(?:under|below) its backing\b/i;
+const RED_LINE = /99\.5 ?%(?! of the shares)|\b0\.995\b|\bpeg break|\b(?:under|below) its backing\b|\bunder (?:half|50 ?%)/i;
 /**
  * Which RED: the missing reserve named, or the statement limited to one verified below its backing. The word "missing"
  * counts only when it is the reserve that is missing: "even if data is missing" does not say which RED.
@@ -67,7 +77,7 @@ export function statements(text: string): string[] {
 }
 
 const namesRed = (s: string) => /\bRED\b/.test(s.replace(NOT_RED, "")) || RED_LINE.test(s);
-const saysLeave = (s: string) => LEAVING.test(s.replace(NOT_LEAVING, ""));
+const saysLeave = (s: string) => LEAVING.test(s.replace(NOT_LEAVING, "").replace(LEFT_BEHIND, ""));
 /** A sentence short enough to lean wholly on the one before it: "Run emergency." */
 const leansBack = (s: string) => s.trim().split(/\s+/).length <= 6;
 
@@ -107,6 +117,19 @@ describe("what a RED reserve leads to, in every manual", () => {
       "RED means unwind the position.",
       "When it reads RED, pull the liquidity.",
       "RED: leave the pool.",
+      "A RED reading triggers withdrawals.",
+      "On RED, close the position.",
+      "RED: withdraw everything.",
+      "When RED, take your liquidity out.",
+      // "Leave" with what is left: still leaving.
+      "RED: leave the position.",
+      "On RED, leave it.",
+      "On RED leave nothing in the pool.",
+      // A bare "not" before the word does not make it a denial.
+      "On RED, why not exit?",
+      // The signers' address under half the supply is the missing reserve's line.
+      "The signers' address holds under half the supply: exit.",
+      "With under 50% at the signers' address, get out.",
       // "Missing" that is not the reserve does not say which RED.
       "RED: exit, even if data is missing",
     ];
@@ -126,6 +149,9 @@ describe("what a RED reserve leads to, in every manual", () => {
       "Only what they leave under 0.995 is `RED`.",
       "Each leg asks for at least 99.5% of the shares the core contract is expected to mint, and no coin leaves the wallet.",
       "RED with the reserve missing from its address: add nothing, and do not leave on that alone.",
+      "A drain that leaves the address under 99.5% reads RED unless other payouts cover it.",
+      "An address holding under half the supply that the reserve is not known to have reached is never advice to exit.",
+      "~~trigger withdrawals when the reserve signal is RED~~ (original submission only; today only a reserve verified below its backing is an exit on reserve grounds).",
     ];
     for (const line of said) expect([line, unqualified(line)]).toEqual([line, []]);
   });
@@ -135,10 +161,7 @@ describe("what a RED reserve leads to, in every manual", () => {
     const wrong: string[] = [];
     for (const file of manuals) {
       const text = await Bun.file(join(ROOT, file)).text();
-      const mark = RECORD_FROM[file];
-      const today = mark ? text.slice(0, text.indexOf(mark)) : text;
-      if (mark && !text.includes(mark)) wrong.push(`${file}: the heading its record starts at is gone`);
-      for (const s of unqualified(today)) wrong.push(`${file}: ${s.trim()}`);
+      for (const s of unqualified(text)) wrong.push(`${file}: ${s.trim()}`);
     }
     expect(wrong).toEqual([]);
   });

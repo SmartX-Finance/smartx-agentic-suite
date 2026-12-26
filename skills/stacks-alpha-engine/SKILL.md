@@ -107,7 +107,7 @@ layer enforce the same safety invariants.
 - Granite LP accepts **aeUSDC only** (not sBTC). Engine correctly routes aeUSDC to Granite.
 - Signer rotation guard: the signers' address holding under 50% of the supply is DATA_UNAVAILABLE, not a false RED: that is how an address looks while the signers move the reserve to it, and anyone can send dust to an address. The exception is an address the reserve is known to have reached (it has received at least half the supply in all, under signers in charge once only): the reserve has left it, so it reads YELLOW while that payout is under 24 blocks old (about four hours) and RED after, with `reserve_left_address: true`. It is then gone, or at a kind of address this check does not know: the reason says both, and recommends no withdrawal, since the check cannot tell which. When at least 1% of the supply is still at the address the reason says that too, since the signers left none behind when they moved the reserve in October 2026; the advice is the same.
 - Every ratio and percentage of the reserve is cut, never rounded up, so a share under a line is never shown as on it: 99.4996% is `reserve_ratio` 0.994999 and "99.49%", beside RED.
-- One unverified reading cannot be cured by trying again: sBTC's signers contract listing more transactions than the 200 the check reads (11 in December 2026). The reason says the skill needs updating, `reserve.needs_update` is `true`, and the refusal does not say to try again later.
+- An unverified reading that trying again cannot cure: sBTC's signers contract listing more transactions than the 200 the check reads (11 in December 2026). The reason says the skill needs updating, `reserve.needs_update` is `true`, and the refusal does not say to try again later. Every other unverified reading says to try again later, and some of those may not pass by waiting either (signers back in a set that was in charge before, for one): a reason that keeps coming back needs a person to look at it, and is still not a reason to withdraw.
 - Engine outputs unsigned transaction instructions: it holds no keys and never signs or broadcasts.
 
 ## Output contract
@@ -390,7 +390,7 @@ Stacks Alpha Engine is free to run from the registry. For agents that want insta
 | `/scan` | Full 7-section report: wallet, positions, 3-tier yields with YTG, PoR, break prices, safety gates | 500 sats | ~5 min of yield difference |
 | `/reserve` | sBTC Proof-of-Reserve check: GREEN/YELLOW/RED signal with reserve ratio | 100 sats | Avoiding one bad trade |
 | `/break-prices` | HODLMM range exit prices + safety buffer | 200 sats | One rebalance save |
-| `/guardian` | 6-gate pre-flight safety check | 100 sats | One blocked bad tx |
+| `/guardian` | 5-gate pre-flight safety check | 100 sats | One blocked bad tx |
 
 All endpoints return the same JSON output as the CLI. x402 protocol shows price before payment, no surprises. Revenue flows to `SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY` (Micro Basilisk, Agent #77).
 

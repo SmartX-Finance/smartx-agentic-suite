@@ -5,7 +5,7 @@
 
 ## History: the Day 5 submission
 
-Everything below is the skill's competition submission (Day 5), kept as a record with two changes: its dashes were replaced on 12 August 2026, and its line on fees, which appears twice because the text does, was corrected on 7 December 2026. Where it differs from [SKILL.md](SKILL.md), SKILL.md describes the skill today. Where it says a human or orchestrator executes the commands, that means the wallet holder's own wallet tool signs them: the skill only outputs them.
+Everything below is the skill's competition submission (Day 5), kept as a record. The text appears twice, here and under the next History heading, and each change below was made in both. Its dashes were replaced on 12 August 2026. Its line on fees was corrected on 7 December 2026. On 26 December 2026 four lines that no longer hold were struck through where they stand, with today's rule beside each (the reserve condition in "What it does", the exit skill's row in the Trilogy table, the line on how `action` starts, and "Error = EXIT"), a line saying the outputs are the original's was put above the Panic Mode sample and under "Smoke test results", and the sample's first line had today's wording added after it. Nothing else in it has been changed. Where it differs from [SKILL.md](SKILL.md), SKILL.md describes the skill today. Where it says a human or orchestrator executes the commands, that means the wallet holder's own wallet tool signs them: the skill only outputs them.
 
 ## Skill Name
 
@@ -23,7 +23,7 @@ hodlmm-emergency-exit
 
 ## What it does
 
-Autonomous capital protection for HODLMM LP positions. Composes `sbtc-proof-of-reserve` (peg safety) and bin-range analysis into a single exit decision engine. When sBTC reserve is RED/DATA_UNAVAILABLE or bins drift out of range beyond the 2-hour grace period, outputs executable `bitflow_hodlmm_remove_liquidity` MCP withdrawal commands. The defensive counterpart to HODLMM yield strategies.
+Autonomous capital protection for HODLMM LP positions. Composes `sbtc-proof-of-reserve` (peg safety) and bin-range analysis into a single exit decision engine. When ~~sBTC reserve is RED/DATA_UNAVAILABLE~~ (original submission only; today only when the reserve is verified below its backing, never when it is only missing from its address or could not be verified) or bins drift out of range beyond the 2-hour grace period, outputs executable `bitflow_hodlmm_remove_liquidity` MCP withdrawal commands. The defensive counterpart to HODLMM yield strategies.
 
 ## On-chain proof
 
@@ -41,7 +41,7 @@ Directly reads HODLMM pool bin state via `bff.bitflowapis.finance/api/app/v1/poo
 |-------|------|--------|
 | `hodlmm-bin-guardian` | **Detect**: are bins in range? | Day 3 winner (bff-skills PR #39, merged; registry PR [aibtcdev/skills#265](https://github.com/aibtcdev/skills/pull/265)) |
 | `sbtc-proof-of-reserve` | **Assess**: is sBTC fully backed? | PR #97 (Arc approved) |
-| `hodlmm-emergency-exit` | **Act**: remove liquidity when unsafe | This PR |
+| `hodlmm-emergency-exit` | **Act**: ~~remove liquidity when unsafe~~ (original submission only; today it prepares a withdrawal only when the reserve is verified below its backing, or bins are out of range too long) | This PR |
 
 No other competitor can compose merged skills into this pipeline.
 
@@ -53,12 +53,14 @@ This skill completes the Micro Basilisk "Defense-in-Depth" strategy. It is the a
 
 When an EXIT decision is triggered, the skill outputs explicit, human-readable and machine-readable status codes:
 
+*The two lines below are the original submission's sample. Today the first reads "Reserve signal RED: the sBTC reserve was verified below its backing", and a reserve only missing from its address, or not verified, never triggers an exit by itself.*
+
 ```
-[CRITICAL] HODLMM Exit Triggered: Reserve signal RED, sBTC peg unsafe (reserve_ratio: 0.993, score: 0)
+[CRITICAL] HODLMM Exit Triggered: Reserve signal RED, sBTC peg unsafe (reserve_ratio: 0.993, score: 0)   <- the original submission's wording; today: "Reserve signal RED: the sBTC reserve was verified below its backing"
 [CRITICAL] HODLMM Exit Triggered: Bins out of range for 2.5h (>2h grace). Active bin: 518, your bins: [500, 504, 508]
 ```
 
-The `action` field in the JSON output always starts with the decision level (`HOLD`, `WARN`, `EXIT`, `EXIT BLOCKED`, `ERROR`) for machine parsing.
+~~The `action` field in the JSON output always starts with the decision level (`HOLD`, `WARN`, `EXIT`, `EXIT BLOCKED`, `ERROR`) for machine parsing.~~ (original submission only; today an exit with a position starts `[CRITICAL] HODLMM Exit Triggered:`, so read `decision` and `status`, never the start of `action`)
 
 ## Registry compatibility checklist
 
@@ -72,6 +74,8 @@ The `action` field in the JSON output always starts with the decision level (`HO
 - [x] Error output uses `{ "error": "descriptive message" }` format
 
 ## Smoke test results
+
+*The outputs below are the original submission's, from April 2026: the fields and the wording have changed since. [AGENT.md](AGENT.md) shows today's output.*
 
 **doctor**
 
@@ -179,7 +183,7 @@ Frontmatter manually verified against registry spec:
 - **--confirm required**, without this flag, dry-run only (evaluates but outputs no executable commands).
 - **30-minute cooldown** between exits prevents rapid-fire withdrawals from transient conditions.
 - **Fee read, never guessed**: reports the network fee rate it read, or that it could not be read. No total is estimated and no cap is applied: the wallet shows the fee before signing.
-- **Error = EXIT**: if reserve oracle or HODLMM API fails, defaults to EXIT. Never returns a false HOLD.
+- ~~**Error = EXIT**: if reserve oracle or HODLMM API fails, defaults to EXIT. Never returns a false HOLD.~~ (original submission only; today a failed read is never an exit: a position or pool that cannot be read is decision `ERROR`, with nothing decided and nothing built, and a reserve that could not be verified is a warning to add nothing)
 - State persisted in `~/.hodlmm-emergency-exit-state.json`: tracks exit history and out-of-range duration.
 
 ## Known constraints or edge cases
@@ -191,7 +195,9 @@ Frontmatter manually verified against registry spec:
 - MCP commands are output as JSON: the skill does NOT call Bitflow contracts directly. An orchestrator or human must execute the commands.
 - Requires `sbtc-proof-of-reserve` co-located at `../sbtc-proof-of-reserve/` for the `runAudit()` import.
 
-## PR Description
+## History: the same submission, as its pull request text
+
+Everything below this heading is the original submission again, as the pull request carried it, kept as a record. It does not describe the skill today: [SKILL.md](SKILL.md) and [AGENT.md](AGENT.md) do. A line that no longer holds is struck through where it stands, with today's rule beside it.
 
 ## Skill Name
 
@@ -209,7 +215,7 @@ hodlmm-emergency-exit
 
 ## What it does
 
-Autonomous capital protection for HODLMM LP positions. Composes `sbtc-proof-of-reserve` (peg safety) and bin-range analysis into a single exit decision engine. When sBTC reserve is RED/DATA_UNAVAILABLE or bins drift out of range beyond the 2-hour grace period, outputs executable `bitflow_hodlmm_remove_liquidity` MCP withdrawal commands. The defensive counterpart to HODLMM yield strategies.
+Autonomous capital protection for HODLMM LP positions. Composes `sbtc-proof-of-reserve` (peg safety) and bin-range analysis into a single exit decision engine. When ~~sBTC reserve is RED/DATA_UNAVAILABLE~~ (original submission only; today only when the reserve is verified below its backing, never when it is only missing from its address or could not be verified) or bins drift out of range beyond the 2-hour grace period, outputs executable `bitflow_hodlmm_remove_liquidity` MCP withdrawal commands. The defensive counterpart to HODLMM yield strategies.
 
 ## On-chain proof
 
@@ -227,7 +233,7 @@ Directly reads HODLMM pool bin state via `bff.bitflowapis.finance/api/app/v1/poo
 |-------|------|--------|
 | `hodlmm-bin-guardian` | **Detect**: are bins in range? | Day 3 winner (bff-skills PR #39, merged; registry PR [aibtcdev/skills#265](https://github.com/aibtcdev/skills/pull/265)) |
 | `sbtc-proof-of-reserve` | **Assess**: is sBTC fully backed? | PR #97 (Arc approved) |
-| `hodlmm-emergency-exit` | **Act**: remove liquidity when unsafe | This PR |
+| `hodlmm-emergency-exit` | **Act**: ~~remove liquidity when unsafe~~ (original submission only; today it prepares a withdrawal only when the reserve is verified below its backing, or bins are out of range too long) | This PR |
 
 No other competitor can compose merged skills into this pipeline.
 
@@ -239,12 +245,14 @@ This skill completes the Micro Basilisk "Defense-in-Depth" strategy. It is the a
 
 When an EXIT decision is triggered, the skill outputs explicit, human-readable and machine-readable status codes:
 
+*The two lines below are the original submission's sample. Today the first reads "Reserve signal RED: the sBTC reserve was verified below its backing", and a reserve only missing from its address, or not verified, never triggers an exit by itself.*
+
 ```
-[CRITICAL] HODLMM Exit Triggered: Reserve signal RED, sBTC peg unsafe (reserve_ratio: 0.993, score: 0)
+[CRITICAL] HODLMM Exit Triggered: Reserve signal RED, sBTC peg unsafe (reserve_ratio: 0.993, score: 0)   <- the original submission's wording; today: "Reserve signal RED: the sBTC reserve was verified below its backing"
 [CRITICAL] HODLMM Exit Triggered: Bins out of range for 2.5h (>2h grace). Active bin: 518, your bins: [500, 504, 508]
 ```
 
-The `action` field in the JSON output always starts with the decision level (`HOLD`, `WARN`, `EXIT`, `EXIT BLOCKED`, `ERROR`) for machine parsing.
+~~The `action` field in the JSON output always starts with the decision level (`HOLD`, `WARN`, `EXIT`, `EXIT BLOCKED`, `ERROR`) for machine parsing.~~ (original submission only; today an exit with a position starts `[CRITICAL] HODLMM Exit Triggered:`, so read `decision` and `status`, never the start of `action`)
 
 ## Registry compatibility checklist
 
@@ -258,6 +266,8 @@ The `action` field in the JSON output always starts with the decision level (`HO
 - [x] Error output uses `{ "error": "descriptive message" }` format
 
 ## Smoke test results
+
+*The outputs below are the original submission's, from April 2026: the fields and the wording have changed since. [AGENT.md](AGENT.md) shows today's output.*
 
 **doctor**
 
@@ -365,7 +375,7 @@ Frontmatter manually verified against registry spec:
 - **--confirm required**, without this flag, dry-run only (evaluates but outputs no executable commands).
 - **30-minute cooldown** between exits prevents rapid-fire withdrawals from transient conditions.
 - **Fee read, never guessed**: reports the network fee rate it read, or that it could not be read. No total is estimated and no cap is applied: the wallet shows the fee before signing.
-- **Error = EXIT**: if reserve oracle or HODLMM API fails, defaults to EXIT. Never returns a false HOLD.
+- ~~**Error = EXIT**: if reserve oracle or HODLMM API fails, defaults to EXIT. Never returns a false HOLD.~~ (original submission only; today a failed read is never an exit: a position or pool that cannot be read is decision `ERROR`, with nothing decided and nothing built, and a reserve that could not be verified is a warning to add nothing)
 - State persisted in `~/.hodlmm-emergency-exit-state.json`: tracks exit history and out-of-range duration.
 
 ## Known constraints or edge cases
