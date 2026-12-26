@@ -1238,7 +1238,7 @@ console.log("BE the wiring, not just the decisions");
   const sized = sizeHodlmmOption(100, 40, 140, "STX", "USDCx", 100, 40);
   const built = opt({ protocol: "HODLMM", pool: "STX-USDCx", token_needed: "STX/USDCx",
                       apy_pct: 600, daily_usd: 1, tier: sized.tier, sides: sized.sides });
-  check("BE the sizing's sides reach the sentence", verdictLine(built, 1).includes("missed"), verdictLine(built, 1));
+  check("BE the sizing's sides reach the sentence", verdictLine(built, 1).endsWith("(~$1/day)."), verdictLine(built, 1));
 
   const oneSided = sizeHodlmmOption(100, 0, 100, "STX", "USDCx", 100, 0);
   const built2 = opt({ protocol: "HODLMM", pool: "STX-USDCx", token_needed: "STX/USDCx",

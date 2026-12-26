@@ -153,7 +153,7 @@ describe("a position read that worked", () => {
   test("the endpoint's own no-bins answer is no position", async () => {
     const r = await arbiterFor(NO_BINS_404);
     expect(r.status).toBe("ok");
-    expect(r.reason).toBe("No HODLMM position found for this wallet on pool dlmm_1. Deploy liquidity first.");
+    expect(r.reason).toBe("No HODLMM position found for this wallet on pool dlmm_1, so there is nothing to rebalance.");
   });
 
   test("bins that all read zero liquidity are no position", async () => {
@@ -225,7 +225,7 @@ describe("the class: only a read that worked can say no position", () => {
   function outcomeOf(r: Awaited<ReturnType<typeof arbiterFor>>): Outcome | "other" {
     if (saysCouldNotRead(r)) return "unknown";
     const g = r.signals.bin_guardian;
-    if (r.status === "ok" && g.in_range === null && r.reason === "No HODLMM position found for this wallet on pool dlmm_1. Deploy liquidity first.") return "none";
+    if (r.status === "ok" && g.in_range === null && r.reason === "No HODLMM position found for this wallet on pool dlmm_1, so there is nothing to rebalance.") return "none";
     if (r.status === "ok" && typeof g.in_range === "boolean" && !/no hodlmm position/i.test(r.reason)) return "held";
     return "other";
   }

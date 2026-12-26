@@ -60,7 +60,7 @@ When an EXIT decision is triggered, the skill outputs explicit, human-readable a
 [CRITICAL] HODLMM Exit Triggered: Bins out of range for 2.5h (>2h grace). Active bin: 518, your bins: [500, 504, 508]
 ```
 
-~~The `action` field in the JSON output always starts with the decision level (`HOLD`, `WARN`, `EXIT`, `EXIT BLOCKED`, `ERROR`) for machine parsing.~~ (original submission only; today an exit with a position starts `[CRITICAL] HODLMM Exit Triggered:`, so read `decision` and `status`, never the start of `action`)
+~~The `action` field in the JSON output always starts with the decision level (`HOLD`, `WARN`, `EXIT`, `EXIT BLOCKED`, `ERROR`) for machine parsing.~~ (original submission only; today an exit with a position starts `[CRITICAL] HODLMM Exit Triggered:`, or `EXIT BLOCKED:` when a dry run or a cooldown blocks it, so read `decision` and `status`, never the start of `action`)
 
 ## Registry compatibility checklist
 
@@ -252,7 +252,7 @@ When an EXIT decision is triggered, the skill outputs explicit, human-readable a
 [CRITICAL] HODLMM Exit Triggered: Bins out of range for 2.5h (>2h grace). Active bin: 518, your bins: [500, 504, 508]
 ```
 
-~~The `action` field in the JSON output always starts with the decision level (`HOLD`, `WARN`, `EXIT`, `EXIT BLOCKED`, `ERROR`) for machine parsing.~~ (original submission only; today an exit with a position starts `[CRITICAL] HODLMM Exit Triggered:`, so read `decision` and `status`, never the start of `action`)
+~~The `action` field in the JSON output always starts with the decision level (`HOLD`, `WARN`, `EXIT`, `EXIT BLOCKED`, `ERROR`) for machine parsing.~~ (original submission only; today an exit with a position starts `[CRITICAL] HODLMM Exit Triggered:`, or `EXIT BLOCKED:` when a dry run or a cooldown blocks it, so read `decision` and `status`, never the start of `action`)
 
 ## Registry compatibility checklist
 

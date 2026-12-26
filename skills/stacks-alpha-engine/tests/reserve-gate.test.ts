@@ -334,3 +334,75 @@ describe("the write path and the report use that rule", () => {
     expect(green).toContain("| BTC at the signers' address | 1,131.9390533 BTC |");
   });
 });
+
+describe("the scan's report and headline give no advice to put money in, whatever the reserve reads", () => {
+  const W = "SP2RGCKAQH0ZZD0WEVB38H128DZ1M2S5V3ST871NF";
+  // A wallet holding 0.0025 sBTC and 40 STX, both priced.
+  const read = engine.walletRead(
+    { stx: { balance: "40000000", locked: "0" }, fungible_tokens: { "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4.sbtc-token::sbtc-token": { balance: "250000" } } },
+    { usd: { sbtc: 48539, stx: 0.218683, usdcx: 0.999707, usdh: 0.987576, ststx: 0.261578, zest: 0.0905, leo: 0.0001 }, unread: {}, sources: [] },
+  ) as Record<string, unknown>;
+  /** An option for a coin the wallet holds: the tier the report lists first. */
+  const held = { tier: "deploy_now", protocol: "Zest", pool: "sBTC Supply (v2)", token_needed: "sBTC", apy_pct: 4, daily_usd: 0.01, monthly_usd: 0.3, gas_to_enter_stx: 0.03, swap_cost_note: null, note: "Supply sBTC.", ytg_ratio: 5, ytg_profitable: true, sides: "single", gates: "not-measured" };
+  const OUT = { pool_id: "dlmm_1", name: "sBTC-USDCx-10bps", in_range: false, active_bin: 547, user_bins: { count: 3, min: 500, max: 508 }, estimated_value_usd: 38.76 };
+  const gate = { ok: true, status: "not-applicable", value: null, pool_id: null, pool_name: null, source: "no pool to measure" };
+  const guardian = { can_proceed: true, refusals: [], slippage: gate, volume: gate, gas: { ok: true, status: "pass", estimated_stx: 0.01, source: "Hiro" }, cooldown: { ok: true, remaining_hours: 0 }, prices: { ok: true, detail: "every price checked" } };
+
+  const headline = (outOfRange: string[], over: Record<string, unknown> = {}) => engine.scanHeadline({
+    options: [held], walletUsd: 130, idleCapital: 130, outOfRange, ratesUnread: [], balancesAvailable: true, unavailable: [], unpriced: [], ...over,
+  }) as { recommendation: string; idle_capital_usd: number | null; opportunity_cost_daily_usd: number | null };
+  const scan = (outOfRange: boolean) => ({
+    status: "ok", wallet: W, available: read.available, balances: read.balances, prices: read.prices,
+    positions: {
+      zest: { has_position: false, state: "none", detail: "No sBTC supply on Zest v2" },
+      hermetica: { has_position: false, exchange_rate: 1.222641, detail: "Exchange rate: 1.222641 USDh/sUSDh" },
+      granite: { has_position: false, state: "none", detail: "No aeUSDC supply on Granite LP", accepted_token: "aeUSDC" },
+      hodlmm: { has_position: outOfRange, pools: outOfRange ? [OUT] : [], unread: [] },
+    },
+    options: [held], best_move: headline(outOfRange ? [OUT.name] : []),
+    break_prices: { hodlmm_range_exit_low_usd: null, hodlmm_range_exit_high_usd: null, hodlmm_range_exit_pool: null, hodlmm_range_exit_unread: null, current_sbtc_price_usd: 48539 },
+    data_sources: [],
+  });
+  const ADVICE = /deploy now|missed|consider rebalanc/i;
+  const reserves: [string, () => ReturnType<typeof io>["io"], string, boolean][] = [
+    ["fully backed", () => io().io, "GREEN", false],
+    ["backed 99.7%", () => io(holding(0.997)).io, "YELLOW", false],
+    ["backed 90%, verified below its backing", () => io(holding(0.9)).io, "RED", false],
+    ["missing from its address", () => gone(978_900).io, "RED", true],
+    ["mempool.space down, so not verified", () => io(() => ({ failed: "HTTP 503" })).io, "DATA_UNAVAILABLE", false],
+  ];
+
+  test("with options for coins the wallet holds, on GREEN, YELLOW, both kinds of RED and a reserve not verified: no 'deploy now', no 'missed'", async () => {
+    expect(typeof engine.renderReport).toBe("function");
+    expect(headline([]).recommendation).toBe("Best option: Zest sBTC Supply (v2) (sBTC) at 4% APY (~$0.01/day).");
+    for (const [name, reads, signal, left] of reserves) {
+      const reserve = await engine.checkReserve(reads());
+      expect([name, reserve.signal, reserve.reserve_left_address]).toEqual([name, signal, left]);
+      const report: string = engine.renderReport(scan(false), reserve, guardian);
+      // The options are listed under what the wallet holds, with the headline as it stands alone.
+      expect(report, name).toContain("### With what you already hold\n| # | Protocol |");
+      expect(report, name).toContain("| 1 | Zest | sBTC Supply (v2) | sBTC | 4% |");
+      expect(report, name).toContain("> Best option: Zest sBTC Supply (v2) (sBTC) at 4% APY (~$0.01/day).\n");
+      expect([name, ADVICE.exec(report)?.[0] ?? null]).toEqual([name, null]);
+      // Whether a write would go through is the safety table's to say, and it says so on this reading.
+      expect(report, name).toContain(`| **Can execute writes?** | **${signal === "GREEN" ? "YES" : "NO"}** |`);
+    }
+  });
+
+  test("with a position out of range, on every one of those readings: the fact, and no 'consider rebalancing'", async () => {
+    const said = "WARNING: 1 HODLMM position(s) OUT OF RANGE (sBTC-USDCx-10bps). Out of range, a position earns no fees.";
+    expect(headline([OUT.name]).recommendation).toBe(said);
+    // The sentences built beside it still read whole: the unread rates after it, and the note used when balances were not read.
+    expect(headline([OUT.name], { ratesUnread: ["Zest sBTC rate"] }).recommendation)
+      .toBe(`${said} Some rates could not be read this run (Zest sBTC rate), so an option may be missing.`);
+    expect(headline([OUT.name], { balancesAvailable: false, unavailable: ["Hiro balances"] }).recommendation)
+      .toEndWith("Run the scan again. Your deployed positions did read: 1 HODLMM position(s) OUT OF RANGE (sBTC-USDCx-10bps).");
+    expect(headline([OUT.name], { unpriced: ["LEO"] }).recommendation).toBe(`${said} Dollar values are incomplete: No checked price, so not valued: LEO.`);
+    for (const [name, reads] of reserves) {
+      const report: string = engine.renderReport(scan(true), await engine.checkReserve(reads()), guardian);
+      expect(report, name).toContain(`> ${said}\n`);
+      expect(report, name).toContain("sBTC-USDCx-10bps **OUT OF RANGE** bin 547");
+      expect([name, ADVICE.exec(report)?.[0] ?? null]).toEqual([name, null]);
+    }
+  });
+});

@@ -127,7 +127,7 @@ Always return strict JSON. Never return partial JSON or plain text.
     "reserve_audit": { "status": "critical", "score": 0, "hodlmm_signal": "RED", "reserve_ratio": 0.993, "..." : "..." },
     "position_check": {
       "has_position": true,
-      "in_range": true,
+      "in_range": false,
       "active_bin": 518,
       "user_bins": [500, 504, 508],
       "user_bin_count": 3

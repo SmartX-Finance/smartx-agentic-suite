@@ -1597,13 +1597,14 @@ export function scanHeadline(a: {
   let idleCapital = a.idleCapital;
 
   if (a.outOfRange.length > 0) {
-    recommendation = `WARNING: ${a.outOfRange.length} HODLMM position(s) OUT OF RANGE (${a.outOfRange.join(", ")}). Consider rebalancing.${ratesNote}`;
+    recommendation = `WARNING: ${a.outOfRange.length} HODLMM position(s) OUT OF RANGE (${a.outOfRange.join(", ")}). Out of range, a position earns no fees.${ratesNote}`;
     opportunityCost = bestOpt ? bestOpt.daily_usd : opportunityCost;
   // No wallet-size cutoff here. This branch used to require `walletUsd > 10`, which told a $3.93 wallet "No yield
   // opportunities available" beside two HODLMM pools at 377% and 298% APY in `options`.
   } else if (bestOpt && bestOpt.apy_pct > 0 && (a.walletUsd === null || a.walletUsd > 0)) {
     // The option's OWN daily figure, not one recomputed from the whole wallet: the two once named the same pool at
-    // $0.0831 and $0.0119 a day, and a reader takes "missed" as what deploying would give them.
+    // $0.0831 and $0.0119 a day, and a reader takes the figure as what deploying would give them. (The line then
+    // ended "/day missed"; the word is gone, the figure is the same.)
     opportunityCost = move.dailyUsd;
     recommendation = `${verdictLine(bestOpt, opportunityCost)}${ratesNote}`;
   }
@@ -2348,7 +2349,7 @@ export function markOptionGates(slippage: GateStatus, volume: GateStatus): "pass
  * verdict multiplied the entire wallet by the pool's APY while the options table
  * multiplied only what can be paired. On a live wallet the two named the same pool
  * on the same screen at $0.0831 and $0.0119 a day, and the larger was the headline.
- * A reader takes "missed" as what deploying would give them.
+ * A reader takes the figure as what deploying would give them. (The headline then said "/day missed".)
  */
 export function bestMove(options: YieldOption[]): {
   best: YieldOption | undefined; dailyUsd: number | null;
@@ -2415,7 +2416,7 @@ export function verdictLine(o: YieldOption, dailyUsd: number | null): string {
   const head = `Best option: ${o.protocol} ${o.pool} (${o.token_needed}) at ${o.apy_pct}% APY`;
   // No figure when a coin it is sized from has no price: the daily yield is unknown, never $0.
   const about = dailyUsd === null ? "" : `, about $${dailyUsd}/day`;
-  if (o.tier !== "swap_first") return dailyUsd === null ? `${head} (daily yield unknown: a price did not come back).` : `${head} (~$${dailyUsd}/day missed).`;
+  if (o.tier !== "swap_first") return dailyUsd === null ? `${head} (daily yield unknown: a price did not come back).` : `${head} (~$${dailyUsd}/day).`;
   if (o.sides === "single") {
     return `${head}${about} once you hold ${o.token_needed}. You do not hold it yet, so a swap comes first.`;
   }
@@ -6264,7 +6265,8 @@ export function pricesGateRow(prices: { ok: boolean; detail: string }): string {
   return `| Prices | ${prices.ok ? "PASS" : "NOTE"} | ${prices.detail} |`;
 }
 
-function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: GuardianResult): string {
+/** Exported for the tests that hold the report to its words on every reserve reading. */
+export function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: GuardianResult): string {
   const L: string[] = [];
 
   L.push("");
@@ -6421,7 +6423,7 @@ function renderReport(scout: ScoutResult, reserve: ReserveResult, guardian: Guar
   // saying so the rest read as equally checked.
 
   if (deployNow.length > 0) {
-    L.push("### You can deploy now");
+    L.push("### With what you already hold");
     L.push("| # | Protocol | Pool | Token | APY | Daily | Monthly | YTG | Gates | Note |");
     L.push("|---|----------|------|-------|----:|------:|--------:|----:|-------|------|");
     deployNow.forEach((o, i) => {

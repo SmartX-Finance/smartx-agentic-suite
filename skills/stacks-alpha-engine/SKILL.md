@@ -321,7 +321,7 @@ All 4 protocols have **zero trait_reference** requirements in their write paths.
 | sBTC reserve verified below its backing | PoR: RED without `reserve_left_address` (PoR Signal Thresholds, above) | `emergency`: withdraw from all 4 protocols |
 | sBTC reserve missing from its address, or not verified | PoR: RED with `reserve_left_address: true`, or DATA_UNAVAILABLE (same table) | None on that alone: add nothing, and no withdrawal is advised |
 | Hermetica unstake | Manual | `staking-v1-1.unstake` + claim after the wallet's cooldown |
-| Zest rate drops | Scout: live utilization read | `zest_withdraw` + redeploy |
+| Zest rate drops | Scout: live utilization read | `zest_withdraw` + redeploy (same gates: waits for a GREEN reserve) |
 | Signer key rotation | PoR: the signers' address holds < 50% and is not known to have held more | None: it reads DATA_UNAVAILABLE, the row above |
 
 ## Known constraints

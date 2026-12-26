@@ -349,7 +349,7 @@ Wallet: SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY
 
 ## 4. Yield Options
 
-### You can deploy now
+### You can deploy now   <- the original submission's heading; today: "### With what you already hold"
 | # | Protocol | Pool | Token | APY | Daily | Monthly | YTG | Note |
 |---|----------|------|-------|----:|------:|--------:|----:|------|
 | 1 | HODLMM | sBTC-USDCx-1bps | sBTC/USDCx | 30.15% | $0.1222 | $3.67 | 76.24x | Fee-based LP. TVL: $83. |

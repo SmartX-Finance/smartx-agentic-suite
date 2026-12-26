@@ -307,3 +307,32 @@ describe("what the arbiter says never argues with the reading it stands beside",
     expect(later.r.reason).toEndWith("Do not rebalance on this result. Fix data sources before retrying.");
   });
 });
+
+describe("a wallet with no position is told there is nothing to rebalance, whatever the reserve reads", () => {
+  const NONE = "No HODLMM position found for this wallet on pool dlmm_1, so there is nothing to rebalance.";
+  const cases: [string, ReturnType<typeof io>, "GREEN" | "YELLOW" | "RED", boolean][] = [
+    ["fully backed", io(today), "GREEN", false],
+    ["backed 99.7%", io(holding(0.997)), "YELLOW", false],
+    ["backed 90%, verified below its backing", io(holding(0.9)), "RED", false],
+    ["missing from its address", gone(978_900), "RED", true],
+  ];
+
+  test("on GREEN, YELLOW and both kinds of RED the reason is that sentence, and no part of it says to deploy, deposit or add", async () => {
+    for (const [name, reads, colour, left] of cases) {
+      const reserve = arbiter.reserveSignalFrom(await arbiter.readReserve(reads));
+      // The endpoint's own answer for a wallet with no bins in a pool it lists.
+      const restore = stubPool((url) => (url.includes("/positions/")
+        ? Response.json({ detail: `Pool dlmm_1 not found or user ${WALLET} has no pool bins` }, { status: 404 })
+        : null));
+      let r: Awaited<ReturnType<typeof arbiter.evaluateArbiter>>;
+      try { r = await arbiter.evaluateArbiter(WALLET, "dlmm_1", { reserve: async () => reserve }); }
+      finally { restore(); }
+      expect([name, reserve.color, reserve.reserve_left_address]).toEqual([name, colour, left]);
+      expect([name, r.status, r.signals.bin_guardian.in_range]).toEqual([name, "ok", null]);
+      expect([name, r.reason]).toEqual([name, NONE]);
+      expect(r.reason, name).not.toMatch(/deploy|deposit|\badd/i);
+      // The reserve's own colour and recommendation travel in the same answer, not in the sentence.
+      expect([name, r.signals.sbtc_reserve.color, r.signals.sbtc_reserve.recommendation]).toEqual([name, colour, reserve.recommendation]);
+    }
+  });
+});

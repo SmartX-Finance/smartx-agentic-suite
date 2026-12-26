@@ -188,8 +188,9 @@ function binIdOf(raw: unknown): number | null {
  * nothing: the endpoint's own 404 saying the wallet has no bins here, or bins that all read zero.
  *
  * Every other answer throws, so the verdict is DEGRADED. A failed read used to return an empty list, and an empty
- * list is "No HODLMM position found ... Deploy liquidity first": a holder whose read timed out was told to deploy
- * liquidity they already have.
+ * list was then answered "No HODLMM position found ... Deploy liquidity first": a holder whose read timed out was
+ * told to deploy liquidity they already have. An empty list is still "No HODLMM position found", now with no advice
+ * to add anything, so a failed read must never be one.
  */
 async function fetchHeldBinIds(wallet: string, poolId: string): Promise<number[]> {
   const unread = (why: string) => new Error(`could not read this wallet's position in ${poolId}: ${why}`);
@@ -1217,7 +1218,7 @@ function arbiterDecision(
     return {
       decision: "IN_RANGE",
       reason: bin.in_range === null
-        ? `No HODLMM position found for this wallet on pool ${bin.pool_id}. Deploy liquidity first.`
+        ? `No HODLMM position found for this wallet on pool ${bin.pool_id}, so there is nothing to rebalance.`
         : `Position in range at active bin ${bin.active_bin}. No rebalance needed. APR: ${bin.apr_24h_pct === null ? "not read" : `${bin.apr_24h_pct.toFixed(2)}%`}.`,
       blockers: [],
       retryAfter: null,

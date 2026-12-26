@@ -169,8 +169,11 @@ describe("what a RED reserve leads to, in every manual", () => {
   test("a manual that keeps an older submission says both kinds of RED in the notice above it", async () => {
     for (const [file, mark] of Object.entries(RECORD_FROM)) {
       const text = await Bun.file(join(ROOT, file)).text();
+      // A renamed heading gives -1, and a slice to -1 is nearly the whole file: the notice would be found anyway.
+      const at = text.indexOf(mark);
+      expect([file, "record heading found", at >= 0]).toEqual([file, "record heading found", true]);
       // The notice itself: the one quoted paragraph above the record that says the text below is the original submission's.
-      const notices = text.slice(0, text.indexOf(mark)).split("\n").filter((line) => line.startsWith("> ") && line.includes("original submission's"));
+      const notices = text.slice(0, at).split("\n").filter((line) => line.startsWith("> ") && line.includes("original submission's"));
       expect([file, notices.length]).toEqual([file, 1]);
       expect([file, /verified below its backing/.test(notices[0]), /missing from its address/.test(notices[0])]).toEqual([file, true, true]);
     }

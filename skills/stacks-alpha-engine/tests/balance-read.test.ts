@@ -291,7 +291,7 @@ describe("the scan as a whole", () => {
       expect(j.scout.best_move.recommendation).toMatch(/Could not read your wallet balances/);
       expect(j.rendered_report).toMatch(/\| sBTC +\| unknown/);
       // No option table at all: each would be sized from amounts nobody read ("Need sBTC" to a wallet that may hold it).
-      expect(j.rendered_report).not.toMatch(/### You can deploy now|### Swap first|### Acquire to unlock|Need sBTC/);
+      expect(j.rendered_report).not.toMatch(/### With what you already hold|### You can deploy now|### Swap first|### Acquire to unlock|Need sBTC/);
     }, 120_000);
   }
 });

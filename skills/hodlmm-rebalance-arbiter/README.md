@@ -59,7 +59,7 @@ Decision layer in the HODLMM LP lifecycle:
 | Monitor | bin-guardian, sbtc-reserve | Watch for drift and peg health |
 | **Act** | **rebalance-arbiter** | **Should I rebalance now?** |
 | Optimize | smart-yield-migrator | Move between protocols |
-| Exit | hodlmm-emergency-exit | Get out when things break |
+| Exit | hodlmm-emergency-exit | ~~Get out when things break~~ (original submission only; today it prepares a withdrawal only when the reserve is verified below its backing, or bins are out of range too long) |
 
 ## Data sources
 
@@ -137,7 +137,7 @@ The arbiter is the decision layer in the HODLMM LP lifecycle. It consumes data f
 | Monitor | bin-guardian, tenure-protector, sbtc-reserve | Watch for drift, timing risk, peg health |
 | **Act** | **hodlmm-rebalance-arbiter** | **Should I rebalance now? GO or BLOCKED** |
 | Optimize | smart-yield-migrator, hermetica-yield-rotator | Move between protocols |
-| Exit | hodlmm-emergency-exit | Get out when things break |
+| Exit | hodlmm-emergency-exit | ~~Get out when things break~~ (original submission only; today it prepares a withdrawal only when the reserve is verified below its backing, or bins are out of range too long) |
 
 ## Registry compatibility checklist
 
@@ -244,7 +244,7 @@ $ bun run skills/hodlmm-rebalance-arbiter/hodlmm-rebalance-arbiter.ts run --wall
 {
   "status": "ok",
   "decision": "IN_RANGE",
-  "reason": "No HODLMM position found for this wallet on pool dlmm_1. Deploy liquidity first."
+  "reason": "No HODLMM position found for this wallet on pool dlmm_1. Deploy liquidity first."   <- the original submission's wording; today: "No HODLMM position found for this wallet on pool dlmm_1, so there is nothing to rebalance."
 }
 ```
 
@@ -274,7 +274,7 @@ Frontmatter manually verified against registry spec:
 
 - Cannot execute rebalances: outputs a decision for a human or executor skill to act on
 - Bitcoin block times are inherently unpredictable; tenure-based BLOCKED decisions are probabilistic
-- Wallet with no position returns IN_RANGE with clear "deploy liquidity first" message
+- ~~Wallet with no position returns IN_RANGE with clear "deploy liquidity first" message~~ (original submission only; today the reason says there is nothing to rebalance, and tells no one to add liquidity)
 - sBTC Golden Chain derivation (aggregate pubkey → P2TR → BTC balance) will fail gracefully if sbtc-registry changes pubkey format
 - CoinGecko rate limits may affect reserve signal; retries once on 429 with 1.5s backoff
 - `--wallet` is required: arbiter cannot decide without knowing which bins the LP holds
