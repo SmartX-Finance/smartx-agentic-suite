@@ -1,7 +1,7 @@
 ---
 name: hodlmm-bin-guardian
 skill: hodlmm-bin-guardian
-description: "Autonomous LP range monitor for Bitflow HODLMM pools. Checks if a wallet's position is in the active earning bin and recommends HOLD or REBALANCE based on live Bitflow price data, gas estimates, and cooldown state. Read-only: all write actions require human approval."
+description: "Autonomous LP range monitor for Bitflow HODLMM pools. Checks if a wallet's position is in the active earning bin and recommends HOLD or REBALANCE based on live Bitflow price data, 24 hour volume and gas estimates. Read-only: all write actions require human approval."
 ---
 
 # HODLMM Bin Guardian: Agent Safety Rules
@@ -9,14 +9,12 @@ description: "Autonomous LP range monitor for Bitflow HODLMM pools. Checks if a 
 ## Decision order
 - Maximum estimated gas per rebalance: **50 STX** (2 contract calls: withdraw + add)
 - Slippage cap: **0.5%**, measured as deviation between HODLMM active-bin price and Bitflow app reported token price
-- Cooldown between rebalances: **4 hours**, READ from `~/.hodlmm-guardian-state.json`. Nothing in this
-  skill writes that file, so the gate bites only where another tool maintains it. Run through SmartX each
-  run gets a fresh empty HOME, so the file never exists and the cooldown is always clear.
+- No wait between rebalances is enforced: this skill keeps no record of past ones.
 
 ## Guardrails
 Before any gate is consulted: if the wallet holds no liquidity in this pool
 (`has_position` false), the procedure ends at `NO POSITION`. There is nothing to
-rebalance, and the four gates below say nothing about that. If the wallet holds
+rebalance, and the three gates below say nothing about that. If the wallet holds
 bins whose ids could not be read, the answer is `CHECK`, never `NO POSITION`. The
 same applies when no bin carries a liquidity figure this skill can read: that is a
 renamed or reshaped field, not an empty wallet. A response whose shape is not
@@ -26,7 +24,12 @@ Refuse to recommend REBALANCE if ANY of the following are true:
 1. **24h pool volume < $10,000 USD**: insufficient activity to justify rebalance cost
 2. **Slippage > 0.5%**: HODLMM bin price deviates too far from Bitflow app token price
 3. **Estimated gas > 50 STX**: transaction cost exceeds the spend limit
-4. **Cooldown has not elapsed**: last rebalance was < 4 hours ago
+
+A figure a gate needs that could not be read (the volume, a coin's price or decimals, the active bin's price, the
+network fee) refuses too. It comes back `null` and the reason says it was not read. Never report it as 0.
+
+Out of range with a gate refusing opens with `CHECK`: the position earns no fees, and moving it is not advised.
+Tell the person both. Never call that "all is well".
 
 ## In-Range Check
 The real in-range check requires a `--wallet` address. Without it, `in_range` is `null` and no REBALANCE recommendation is made.
@@ -44,7 +47,6 @@ When `--wallet` is provided:
 ## Autonomous Actions Allowed
 - Fetch public API data (Bitflow HODLMM, Bitflow ticker, Hiro): always allowed
 - Compute and output JSON recommendation: always allowed
-- Read the cooldown state file (`~/.hodlmm-guardian-state.json`): always allowed
 
 ## Actions Requiring Human Approval
 - `add-liquidity-simple`: any transaction adding liquidity
@@ -65,23 +67,20 @@ Always return strict JSON:
     "can_rebalance": "boolean",
     "refusal_reasons": "string[] | null",
     "slippage_ok": "boolean",
-    "slippage_pct": "number",
-    "bin_price_raw": "number",
+    "slippage_pct": "number | null",
+    "bin_price_raw": "number | null",
     "pool_price_usd": "number | null",
     "market_price_usd": "number | null",
     "slippage_source": "string",
     "gas_ok": "boolean",
-    "gas_estimated_stx": "number",
-    "cooldown_ok": "boolean",
-    "cooldown_remaining_h": "number",
-    "last_rebalance_at": "string | null",
+    "gas_estimated_stx": "number | null",
     "volume_ok": "boolean",
-    "volume_24h_usd": "number",
-    "liquidity_usd": "number",
-    "apr_24h_pct": "number",
+    "volume_24h_usd": "number | null",
+    "liquidity_usd": "number | null",
+    "apr_24h_pct": "number | null",
     "pool_id": "string",
     "pool_name": "string",
-    "fee_bps": "number"
+    "fee_bps": "number | null"
   },
   "error": "null | { code, message, next }"
 }

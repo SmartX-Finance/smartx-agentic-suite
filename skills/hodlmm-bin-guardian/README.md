@@ -96,9 +96,6 @@ bun run skills/hodlmm-bin-guardian/hodlmm-bin-guardian.ts run --wallet SP219TWC8
     "slippage_source": "bitflow-app-price-vs-hodlmm-active-bin",
     "gas_ok": true,
     "gas_estimated_stx": 0.0036,
-    "cooldown_ok": true,
-    "cooldown_remaining_h": 0,
-    "last_rebalance_at": "2026-03-26T16:42:45.000Z",
     "volume_ok": true,
     "volume_24h_usd": 1696135,
     "liquidity_usd": 367280,
@@ -127,13 +124,13 @@ No `validate-frontmatter.ts` script present in upstream repo. Frontmatter manual
 
 - Read-only - no transactions submitted, no funds moved.
 - Mainnet-only. Bitflow HODLMM API does not support testnet.
-- Cooldown state written to `~/.hodlmm-guardian-state.json` (local file only, no chain writes).
+- Writes no file and keeps no record of past rebalances.
 - Any rebalance action requires explicit human approval before execution.
 
 ## Known constraints or edge cases
 
 - `in_range` returns `null` (not `false`) when no `--wallet` provided, and also when the wallet holds no position here: neither case is out of range. `has_position` separates the two, and is `null` whenever nobody could tell: no wallet given, or the bins came back without a liquidity figure this skill can read.
-- Slippage check requires a USD-pegged `token_y`. Non-USD pairs skip the check and report `slippage_ok: true`.
+- The slippage check works for every pair: the bin price is turned into dollars with the quote coin's own price. A price that could not be read refuses the check (`slippage_ok: false`, `slippage_pct: null`).
 - Defaults to `dlmm_1` (sBTC-USDCx). Other pool IDs accepted via `--pool-id`.
 
 ## PR Description
@@ -232,9 +229,6 @@ bun run skills/hodlmm-bin-guardian/hodlmm-bin-guardian.ts run --wallet SP219TWC8
     "slippage_source": "bitflow-app-price-vs-hodlmm-active-bin",
     "gas_ok": true,
     "gas_estimated_stx": 0.0036,
-    "cooldown_ok": true,
-    "cooldown_remaining_h": 0,
-    "last_rebalance_at": "2026-03-26T16:42:45.000Z",
     "volume_ok": true,
     "volume_24h_usd": 1696135,
     "liquidity_usd": 367280,
@@ -263,13 +257,13 @@ No `validate-frontmatter.ts` script present in upstream repo. Frontmatter manual
 
 - Read-only - no transactions submitted, no funds moved.
 - Mainnet-only. Bitflow HODLMM API does not support testnet.
-- Cooldown state written to `~/.hodlmm-guardian-state.json` (local file only, no chain writes).
+- Writes no file and keeps no record of past rebalances.
 - Any rebalance action requires explicit human approval before execution.
 
 ## Known constraints or edge cases
 
 - `in_range` returns `null` (not `false`) when no `--wallet` provided, and also when the wallet holds no position here: neither case is out of range. `has_position` separates the two, and is `null` whenever nobody could tell: no wallet given, or the bins came back without a liquidity figure this skill can read.
-- Slippage check requires a USD-pegged `token_y`. Non-USD pairs skip the check and report `slippage_ok: true`.
+- The slippage check works for every pair: the bin price is turned into dollars with the quote coin's own price. A price that could not be read refuses the check (`slippage_ok: false`, `slippage_pct: null`).
 - Defaults to `dlmm_1` (sBTC-USDCx). Other pool IDs accepted via `--pool-id`.
 
 

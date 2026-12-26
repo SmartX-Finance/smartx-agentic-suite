@@ -46,9 +46,28 @@ describe("the bin price in dollars uses the quote coin's dollar price", () => {
     expect(r.pct).toBeGreaterThan(20);
   });
 
-  test("no price for either coin is 'unavailable', never a comparison against zero", () => {
-    for (const [x, y] of [[0, 0.25], [0.29, 0], [Number.NaN, 0.25], [0.29, -1]]) {
-      expect(checkSlippage(117_677_812, 6, 6, x!, y!).source, `${x} ${y}`).toBe("bitflow-price-unavailable");
+  test("the class: a figure that was not read is never a pass and never a percentage, and says which one it was", () => {
+    // Until 26 December 2026 a missing coin price answered ok: true, pct: 0 here, even with the pool 100 times off.
+    const BIN = 117_677_812;
+    const unread: [string, unknown[], RegExp][] = [];
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, null, undefined, "0.29"]) {
+      unread.push([`X price ${bad}`, [BIN, 6, 6, bad, 0.2493], /base coin/]);
+      unread.push([`Y price ${bad}`, [BIN, 6, 6, 0.2934, bad], /quote coin/]);
+      unread.push([`bin price ${bad}`, [bad, 6, 6, 0.2934, 0.2493], /active bin/]);
     }
+    for (const bad of [null, undefined, Number.NaN, 6.5, -1, "6"]) {
+      unread.push([`X decimals ${bad}`, [BIN, bad, 6, 0.2934, 0.2493], /decimals/]);
+      unread.push([`Y decimals ${bad}`, [BIN, 6, bad, 0.2934, 0.2493], /decimals/]);
+    }
+    for (const [name, args, names] of unread) {
+      const r = (checkSlippage as (...a: unknown[]) => ReturnType<typeof checkSlippage>)(...args);
+      expect([r.ok, r.pct, r.pool_price, r.market_price, r.source], name).toEqual([false, null, null, null, "bitflow-price-unavailable"]);
+      expect(r.why ?? "", name).toMatch(names);
+    }
+  });
+
+  test("a figure that was read has no reason beside it, whichever way it rules", () => {
+    expect(checkSlippage(117_677_812, 6, 6, 0.2934, 0.2493).why).toBeNull();
+    expect(checkSlippage(117_677_812, 6, 6, 0.40, 0.2493).why).toBeNull();
   });
 });

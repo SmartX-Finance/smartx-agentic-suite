@@ -13,19 +13,14 @@
  * Output: strict JSON { status, action, data, error }
  */
 
-import { Command }  from "commander";
-import { homedir }  from "os";
-import { join }     from "path";
-import { readFileSync } from "fs";
+import { Command } from "commander";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 const MIN_24H_VOLUME_USD  = 10_000;
 const MAX_SLIPPAGE_PCT    = 0.5;        // 0.5% max price deviation
 const MAX_GAS_STX         = 50;         // max spend per rebalance in STX
-const COOLDOWN_HOURS      = 4;
 const PRICE_SCALE         = 1e8;        // Bitflow bin price scale factor
 const FETCH_TIMEOUT_MS    = 30_000;
-const STATE_FILE          = join(process.env.HOME ?? homedir(), ".hodlmm-guardian-state.json");
 
 // ── API bases ──────────────────────────────────────────────────────────────────
 const BITFLOW_HODLMM_API  = "https://bff.bitflowapis.finance";
@@ -89,25 +84,21 @@ interface UserPositionResponse {
   positions?:     { bins?: HodlmmBin[] };
 }
 
-interface GuardianState { last_rebalance_at?: string }
-
-interface CooldownResult {
-  ok:                boolean;
-  remaining_hours:   number;
-  last_rebalance_at: string | null;
-}
-
 interface SlippageResult {
   ok:           boolean;
-  pct:          number;
-  pool_price:   number;
-  market_price: number;
+  /** Null, with `why`, when it could not be measured. Never 0 for "not measured". */
+  pct:          number | null;
+  pool_price:   number | null;
+  market_price: number | null;
   source:       string;
+  /** The figure that was not read, or null when the comparison was made. */
+  why:          string | null;
 }
 
 interface GasResult {
   ok:            boolean;
-  estimated_stx: number;
+  /** Null when the network's fee was not read. */
+  estimated_stx: number | null;
   limit_stx:     number;
 }
 
@@ -118,38 +109,26 @@ interface UserBinRange {
   bins:  number[];
 }
 
+/**
+ * The pool's figures from Bitflow's app list, each null when it did not come back as a number. A 0 standing in for a
+ * figure nobody read once passed the price check and showed a holder a volume of $0.
+ */
 interface PoolStats {
-  volume24hUsd:    number;
-  liquidityUsd:    number;
-  tokenXPriceUsd:  number;
+  volume24hUsd:    number | null;
+  liquidityUsd:    number | null;
+  tokenXPriceUsd:  number | null;
   /** The dollar price of the coin the pool quotes X in. The bin price is Y per X, so it is needed to make dollars. */
-  tokenYPriceUsd:  number;
-  tokenXDecimals:  number;
-  tokenYDecimals:  number;
-  apr24h:          number;
+  tokenYPriceUsd:  number | null;
+  tokenXDecimals:  number | null;
+  tokenYDecimals:  number | null;
+  apr24h:          number | null;
+  /** Why the whole row is missing, or null when it was found. */
+  why:             string | null;
 }
 
-// ── State helpers ──────────────────────────────────────────────────────────────
-function readState(): GuardianState {
-  try {
-    return JSON.parse(readFileSync(STATE_FILE, "utf8")) as GuardianState;
-  } catch {
-    return {};
-  }
-}
-
-function checkCooldown(): CooldownResult {
-  const state     = readState();
-  if (!state.last_rebalance_at) {
-    return { ok: true, remaining_hours: 0, last_rebalance_at: null };
-  }
-  const elapsed   = (Date.now() - new Date(state.last_rebalance_at).getTime()) / 3_600_000;
-  const remaining = Math.max(0, COOLDOWN_HOURS - elapsed);
-  return {
-    ok:                remaining === 0,
-    remaining_hours:   parseFloat(remaining.toFixed(2)),
-    last_rebalance_at: state.last_rebalance_at,
-  };
+/** A number that came back as one, or null. */
+function finiteOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
 // ── Fetch helpers ──────────────────────────────────────────────────────────────
@@ -247,25 +226,31 @@ async function fetchUserPositionBins(address: string, poolId: string): Promise<H
 
 /**
  * Fetch pool stats from Bitflow app API: volume, TVL, APR, token prices, decimals.
- * Uses /api/app/v1/pools which is the HODLMM-native stats endpoint.
+ * Uses /api/app/v1/pools which is the HODLMM-native stats endpoint. A pool Bitflow has paused is not in that list.
  */
 async function fetchPoolStats(pool: HodlmmPool): Promise<PoolStats> {
+  const unread = (why: string): PoolStats => ({
+    volume24hUsd: null, liquidityUsd: null, tokenXPriceUsd: null, tokenYPriceUsd: null,
+    tokenXDecimals: null, tokenYDecimals: null, apr24h: null, why,
+  });
+  let data: AppPoolsResponse;
   try {
-    const data  = await fetchJson<AppPoolsResponse>(`${BITFLOW_HODLMM_API}/api/app/v1/pools`);
-    const match = data.data?.find((p) => p.poolId === pool.pool_id);
-    if (!match) return { volume24hUsd: 0, liquidityUsd: 0, tokenXPriceUsd: 0, tokenYPriceUsd: 0, tokenXDecimals: 8, tokenYDecimals: 6, apr24h: 0 };
-    return {
-      volume24hUsd:   match.volumeUsd1d,
-      liquidityUsd:   match.tvlUsd,
-      tokenXPriceUsd: match.tokens.tokenX.priceUsd,
-      tokenYPriceUsd: match.tokens.tokenY.priceUsd,
-      tokenXDecimals: match.tokens.tokenX.decimals,
-      tokenYDecimals: match.tokens.tokenY.decimals,
-      apr24h:         match.apr24h,
-    };
+    data = await fetchJson<AppPoolsResponse>(`${BITFLOW_HODLMM_API}/api/app/v1/pools`);
   } catch {
-    return { volume24hUsd: 0, liquidityUsd: 0, tokenXPriceUsd: 0, tokenYPriceUsd: 0, tokenXDecimals: 8, tokenYDecimals: 6, apr24h: 0 };
+    return unread("Bitflow's pool figures did not answer");
   }
+  const match = Array.isArray(data?.data) ? data.data.find((p) => p?.poolId === pool.pool_id) : undefined;
+  if (!match) return unread(`${pool.pool_id} is not in Bitflow's pool list`);
+  return {
+    volume24hUsd:   finiteOrNull(match.volumeUsd1d),
+    liquidityUsd:   finiteOrNull(match.tvlUsd),
+    tokenXPriceUsd: finiteOrNull(match.tokens?.tokenX?.priceUsd),
+    tokenYPriceUsd: finiteOrNull(match.tokens?.tokenY?.priceUsd),
+    tokenXDecimals: finiteOrNull(match.tokens?.tokenX?.decimals),
+    tokenYDecimals: finiteOrNull(match.tokens?.tokenY?.decimals),
+    apr24h:         finiteOrNull(match.apr24h),
+    why:            null,
+  };
 }
 
 /**
@@ -277,17 +262,26 @@ async function fetchPoolStats(pool: HodlmmPool): Promise<PoolStats> {
  * compared with stSTX's $0.29 as about 300 percent divergence (Fable's review of the stSTX pool, 17 September 2026,
  * the same fault the alpha engine fixed for STX/sBTC). Neither figure is rounded before the comparison: LEO is
  * about $0.0001, where rounding to cents is a 100 percent error.
+ *
+ * A figure that was not read refuses: `ok` is false, every number is null and `why` names it. Until 26 December 2026 a
+ * missing coin price answered `ok: true` with 0 percent, whatever the pool's own price was, so the check passed
+ * exactly when it had measured nothing.
  */
 export function checkSlippage(
-  activeBinPrice: number,
-  xDecimals:      number,
-  yDecimals:      number,
-  tokenXPriceUsd: number,
-  tokenYPriceUsd: number,
+  activeBinPrice: number | null | undefined,
+  xDecimals:      number | null | undefined,
+  yDecimals:      number | null | undefined,
+  tokenXPriceUsd: number | null | undefined,
+  tokenYPriceUsd: number | null | undefined,
 ): SlippageResult {
-  if (!(tokenXPriceUsd > 0) || !(tokenYPriceUsd > 0)) {
-    return { ok: true, pct: 0, pool_price: 0, market_price: 0, source: "bitflow-price-unavailable" };
-  }
+  const unmeasured = (why: string): SlippageResult =>
+    ({ ok: false, pct: null, pool_price: null, market_price: null, source: "bitflow-price-unavailable", why });
+  const price = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+  const places = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+  if (!price(tokenXPriceUsd)) return unmeasured("no dollar price for the pool's base coin");
+  if (!price(tokenYPriceUsd)) return unmeasured("no dollar price for the pool's quote coin");
+  if (!places(xDecimals) || !places(yDecimals)) return unmeasured("the coins' decimals were not given");
+  if (!price(activeBinPrice)) return unmeasured("no price for the pool's active bin");
 
   // HODLMM bin price in USD: (raw / 1e8) * 10^(xDec - yDec) * Y's dollar price
   const hodlmmPriceUsd = (activeBinPrice / PRICE_SCALE) * Math.pow(10, xDecimals - yDecimals) * tokenYPriceUsd;
@@ -299,20 +293,17 @@ export function checkSlippage(
     pool_price:   parseFloat(hodlmmPriceUsd.toPrecision(6)),
     market_price: parseFloat(tokenXPriceUsd.toPrecision(6)),
     source:       "bitflow-app-price-vs-hodlmm-active-bin",
+    why:          null,
   };
 }
 
+/** What a rebalance would cost in network fees. A fee that was not read refuses: it is not a cheap one. */
 async function checkGas(): Promise<GasResult> {
-  let feeUstx = 0;
-  try {
-    const raw        = await fetchJson<number>(`${HIRO_API}/v2/fees/transfer`);
-    const feePerByte = typeof raw === "number" ? raw : 6;
-    // 500 bytes × 2 txns × 3x contract-call multiplier × 1.2 safety buffer
-    feeUstx = feePerByte * 500 * 2 * 3 * 1.2;
-  } catch {
-    feeUstx = 6 * 500 * 2 * 3 * 1.2;
-  }
-  const estimatedStx = feeUstx / 1_000_000;
+  // Microstacks per byte, as a bare number.
+  const feePerByte = finiteOrNull(await fetchJson<unknown>(`${HIRO_API}/v2/fees/transfer`).catch(() => null));
+  if (feePerByte === null || feePerByte <= 0) return { ok: false, estimated_stx: null, limit_stx: MAX_GAS_STX };
+  // 500 bytes × 2 txns × 3x contract-call multiplier × 1.2 safety buffer
+  const estimatedStx = (feePerByte * 500 * 2 * 3 * 1.2) / 1_000_000;
   return {
     ok:            estimatedStx <= MAX_GAS_STX,
     estimated_stx: parseFloat(estimatedStx.toFixed(6)),
@@ -333,6 +324,9 @@ async function checkGas(): Promise<GasResult> {
  *
  * The order of the branches IS the rule: whether anything is there at all comes
  * before whether it is in range, which comes before whether a move is allowed.
+ *
+ * Out of range with a gate saying no opens with CHECK, not HOLD. It said "HOLD: position out of range but rebalance
+ * blocked" until 26 December 2026: a position earning nothing, under the word that means all is well.
  */
 export function actionLine(a: {
   noPosition:   boolean;
@@ -340,7 +334,8 @@ export function actionLine(a: {
   canRebalance: boolean;
   positionNote?: string;
   activeBinId:  number;
-  apr24h:       number;
+  /** Null when Bitflow's figure was not read. */
+  apr24h:       number | null;
   refusals:     readonly string[];
   userBinRange: UserBinRange | null;
 }): string {
@@ -349,10 +344,10 @@ export function actionLine(a: {
   }
   if (a.inRange === null) return `CHECK: ${a.positionNote}`;
   if (a.inRange) {
-    return `HOLD: position in range at active bin ${a.activeBinId}. APR (24h): ${a.apr24h.toFixed(2)}%.`;
+    return `HOLD: position in range at active bin ${a.activeBinId}. APR (24h): ${a.apr24h === null ? "not read" : `${a.apr24h.toFixed(2)}%`}.`;
   }
   if (!a.canRebalance) {
-    return `HOLD: position out of range but rebalance blocked: ${a.refusals.join("; ")}.`;
+    return `CHECK: position out of range at active bin ${a.activeBinId}, so it earns no fees now, and moving it is not advised: ${a.refusals.join("; ")}.`;
   }
   if (a.userBinRange && a.activeBinId >= a.userBinRange.min && a.activeBinId <= a.userBinRange.max) {
     // "Out of range" while quoting a range that contains the active bin reads
@@ -411,12 +406,11 @@ export async function runGuardian(wallet?: string, poolId?: string): Promise<{
     };
   }
 
-  // Fetch bins, pool stats, gas, cooldown in parallel
-  const [binsData, poolStats, gasResult, cooldownResult] = await Promise.all([
+  // Fetch bins, pool stats and gas in parallel
+  const [binsData, poolStats, gasResult] = await Promise.all([
     fetchPoolBins(pool.pool_id),
     fetchPoolStats(pool),
     checkGas(),
-    Promise.resolve(checkCooldown()),
   ]);
 
   const { active_bin_id, priceByBinId } = binsData;
@@ -500,7 +494,7 @@ export async function runGuardian(wallet?: string, poolId?: string): Promise<{
   }
 
   // ── Slippage check ───────────────────────────────────────────────────────────
-  const activeBinRawPrice = priceByBinId.get(active_bin_id) ?? 0;
+  const activeBinRawPrice = finiteOrNull(priceByBinId.get(active_bin_id));
   const slippageResult    = checkSlippage(
     activeBinRawPrice,
     poolStats.tokenXDecimals,
@@ -511,13 +505,16 @@ export async function runGuardian(wallet?: string, poolId?: string): Promise<{
 
   // ── Volume / refusal checks ──────────────────────────────────────────────────
   const { volume24hUsd, liquidityUsd, apr24h } = poolStats;
-  const volumeOk = isFinite(volume24hUsd) && volume24hUsd >= MIN_24H_VOLUME_USD;
+  const volumeOk = volume24hUsd !== null && volume24hUsd >= MIN_24H_VOLUME_USD;
 
+  // Each gate refuses on a figure it could not read, and says that rather than a number nobody measured.
   const refusals: string[] = [];
-  if (!volumeOk)          refusals.push(`24h volume $${Math.round(volume24hUsd).toLocaleString()} < $${MIN_24H_VOLUME_USD.toLocaleString()} minimum`);
-  if (!slippageResult.ok) refusals.push(`price slippage ${slippageResult.pct.toFixed(2)}% > ${MAX_SLIPPAGE_PCT}% cap`);
-  if (!gasResult.ok)      refusals.push(`estimated gas ${gasResult.estimated_stx} STX > ${MAX_GAS_STX} STX limit`);
-  if (!cooldownResult.ok) refusals.push(`cooldown: ${cooldownResult.remaining_hours}h remaining (${COOLDOWN_HOURS}h window)`);
+  if (volume24hUsd === null) refusals.push(`24h volume could not be read (${poolStats.why ?? "Bitflow gave no figure for this pool"})`);
+  else if (!volumeOk)        refusals.push(`24h volume $${Math.round(volume24hUsd).toLocaleString("en-US")} < $${MIN_24H_VOLUME_USD.toLocaleString("en-US")} minimum`);
+  if (slippageResult.pct === null) refusals.push(`the pool's price could not be checked against the market (${poolStats.why ?? slippageResult.why})`);
+  else if (!slippageResult.ok)     refusals.push(`price slippage ${slippageResult.pct.toFixed(2)}% > ${MAX_SLIPPAGE_PCT}% cap`);
+  if (gasResult.estimated_stx === null) refusals.push("the network fee could not be read");
+  else if (!gasResult.ok)               refusals.push(`estimated gas ${gasResult.estimated_stx} STX > ${MAX_GAS_STX} STX limit`);
 
   const canRebalance = refusals.length === 0;
 
@@ -544,21 +541,18 @@ export async function runGuardian(wallet?: string, poolId?: string): Promise<{
       slippage_ok:          slippageResult.ok,
       slippage_pct:         slippageResult.pct,
       bin_price_raw:        activeBinRawPrice,
-      pool_price_usd:       slippageResult.pool_price || null,
-      market_price_usd:     slippageResult.market_price || null,
+      pool_price_usd:       slippageResult.pool_price,
+      market_price_usd:     slippageResult.market_price,
       slippage_source:      slippageResult.source,
       gas_ok:               gasResult.ok,
       gas_estimated_stx:    gasResult.estimated_stx,
-      cooldown_ok:          cooldownResult.ok,
-      cooldown_remaining_h: cooldownResult.remaining_hours,
-      last_rebalance_at:    cooldownResult.last_rebalance_at,
       volume_ok:            volumeOk,
-      volume_24h_usd:       Math.round(volume24hUsd),
-      liquidity_usd:        Math.round(liquidityUsd),
+      volume_24h_usd:       volume24hUsd === null ? null : Math.round(volume24hUsd),
+      liquidity_usd:        liquidityUsd === null ? null : Math.round(liquidityUsd),
       apr_24h_pct:          apr24h,
       pool_id:              pool.pool_id,
       pool_name:            pool.pool_name ?? pool.pool_symbol ?? pool.pool_id,
-      fee_bps:              parseFloat(pool.x_total_fee_bps ?? "30"),
+      fee_bps:              finiteOrNull(parseFloat(String(pool.x_total_fee_bps))),
       ...(positionNote ? { position_note: positionNote } : {}),
     },
     error: null,
@@ -571,7 +565,7 @@ const program = new Command();
 program
   .name("hodlmm-bin-guardian")
   .description("Monitor Bitflow HODLMM bins and output LP health status")
-  .version("2.1.0");
+  .version("2.2.0");
 
 program
   .command("doctor")

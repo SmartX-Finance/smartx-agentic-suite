@@ -47,7 +47,7 @@ Two skills that can write keep a cooldown, so a misfiring loop cannot churn a po
 | `zest-collateral-withdraw` | None | |
 | `hodlmm-move-liquidity` | None | `plan` neither checks nor starts one. The 4 hour window per pool belonged to the earlier `run` and `auto` commands, which signed for themselves and were removed on 8 December 2026 |
 
-`hodlmm-bin-guardian` also reports a 4 hour window, read from a file nothing in this library writes, so it holds nothing back unless another tool keeps that file.
+`hodlmm-bin-guardian` keeps no window. Until version 2.2.0 it reported a 4 hour one read from a file nothing in this library writes, so it never held anything back.
 
 Slippage floors are each skill's own. `hodlmm-move-liquidity`'s `plan` asks the pool for at least 99.5% of the shares it expects each leg to mint, and refuses a move that could claim back less than 99% of the value moved; `zest-collateral-withdraw` sets the coin it expects back as a minimum the vault itself enforces, and repeats it as a deny mode condition. The move skill's earlier `run` and `auto` commands asked for only one share per bin and signed in allow mode with no post-conditions; they were removed on 8 December 2026.
 

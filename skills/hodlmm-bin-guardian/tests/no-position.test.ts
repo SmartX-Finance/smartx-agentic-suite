@@ -60,8 +60,13 @@ const blocked = actionLine({
   ...gatesPass, noPosition: false, inRange: false, canRebalance: false,
   refusals: ["24h volume $1,000 < $10,000 minimum"],
 });
-check("out of range with a gate refusing holds, and says which gate",
-  blocked.startsWith("HOLD:") && blocked.includes("24h volume"), blocked);
+check("out of range with a gate refusing asks for a look, never says all is well, and says which gate",
+  blocked.startsWith("CHECK:") && blocked.includes("out of range") && blocked.includes("earns no fees")
+    && blocked.includes("24h volume") && !/REBALANCE|HOLD/.test(blocked), blocked);
+
+const aprUnread = actionLine({ ...gatesPass, noPosition: false, inRange: true, apr24h: null });
+check("a yield that was not read is said so, never 0.00%",
+  aprUnread.startsWith("HOLD: position in range") && aprUnread.includes("not read") && !aprUnread.includes("0.00%"), aprUnread);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

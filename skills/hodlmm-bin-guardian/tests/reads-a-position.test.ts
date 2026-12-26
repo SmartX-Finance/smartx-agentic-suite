@@ -14,13 +14,14 @@
  * network with the shapes the endpoints actually return and assert what a
  * person is told.
  */
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
-// Before the skill is imported: it reads a cooldown state file from HOME, and
-// this machine has one. Inside its four hour window the alarm case answers HOLD
-// instead of REBALANCE, so the test would have asserted nothing on some runs.
+// A state file from an older version of this skill, written before it is imported and dated now. That version read
+// it as a rebalance inside its four hour window and refused the alarm case below; nothing in this library ever wrote
+// the file, so the check is gone and the file must change nothing.
 process.env.HOME = mkdtempSync(`${tmpdir()}/guardian-test-`);
+writeFileSync(`${process.env.HOME}/.hodlmm-guardian-state.json`, JSON.stringify({ last_rebalance_at: new Date().toISOString() }));
 
 const { runGuardian } = await import("../hodlmm-bin-guardian.ts");
 
@@ -31,7 +32,19 @@ const check = (name: string, cond: boolean, detail: string) => {
 };
 
 /** Answer these URLs, and make any other URL a loud failure rather than a hang. */
-function stubFetch(userBins: { status?: number; body?: unknown }, opts: { activeBinId?: unknown } = {}) {
+type Stub = {
+  activeBinId?: unknown;
+  /** The active bin's price, as the bins endpoint gives it. */
+  binPrice?: unknown;
+  /** Changes made to the pool's row in Bitflow's app list, or "down" (HTTP 503), or "absent" (no such row). */
+  app?: ((row: any) => void) | "down" | "absent";
+  /** The fee endpoint's body, or "down" (HTTP 503). */
+  fee?: unknown;
+  /** The pool's fee as the pool list gives it. */
+  totalFeeBps?: unknown;
+};
+
+function stubFetch(userBins: { status?: number; body?: unknown }, opts: Stub = {}) {
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
@@ -42,18 +55,23 @@ function stubFetch(userBins: { status?: number; body?: unknown }, opts: { active
       return json(userBins.body ?? {}, userBins.status ?? 200);
     }
     if (url.includes("/api/quotes/v1/pools")) {
-      return json({ pools: [{ pool_id: "dlmm_1", pool_name: "sBTC-USDCx-LP", token_x: "X", token_y: "Y", bin_step: 10, active_bin: 653 }] });
+      return json({ pools: [{ pool_id: "dlmm_1", pool_name: "sBTC-USDCx-LP", token_x: "X", token_y: "Y", bin_step: 10, active_bin: 653,
+        ...("totalFeeBps" in opts ? { x_total_fee_bps: opts.totalFeeBps } : { x_total_fee_bps: "30" }) }] });
     }
     if (url.includes("/api/quotes/v1/bins/")) {
       // 67900000000 raw with 8 and 6 decimals is 67900 USD, matching the price
       // below, so the slippage gate passes and cannot colour these results.
-      return json({ active_bin_id: "activeBinId" in opts ? opts.activeBinId : 653, bins: [{ bin_id: 653, price: "67900000000" }] });
+      return json({ active_bin_id: "activeBinId" in opts ? opts.activeBinId : 653, 
+        bins: [{ bin_id: 653, price: "binPrice" in opts ? opts.binPrice : "67900000000" }] });
     }
     if (url.includes("/api/app/v1/pools")) {
-      return json({ data: [{ poolId: "dlmm_1", tvlUsd: 367777, volumeUsd1d: 1722441, apr24h: 166.19,
-        tokens: { tokenX: { contract: "X", priceUsd: 67900, decimals: 8 }, tokenY: { contract: "Y", priceUsd: 1, decimals: 6 } } }] });
+      if (opts.app === "down") return json({}, 503);
+      const row = { poolId: "dlmm_1", tvlUsd: 367777, volumeUsd1d: 1722441, apr24h: 166.19,
+        tokens: { tokenX: { contract: "X", priceUsd: 67900, decimals: 8 }, tokenY: { contract: "Y", priceUsd: 1, decimals: 6 } } };
+      if (typeof opts.app === "function") opts.app(row);
+      return json({ data: opts.app === "absent" ? [] : [row] });
     }
-    if (url.includes("/v2/fees/transfer")) return json(6);
+    if (url.includes("/v2/fees/transfer")) return opts.fee === "down" ? json({}, 503) : json("fee" in opts ? opts.fee : 6);
     throw new Error(`unstubbed URL in test: ${url}`);
   }) as typeof fetch;
   return () => { globalThis.fetch = original; };
@@ -61,7 +79,7 @@ function stubFetch(userBins: { status?: number; body?: unknown }, opts: { active
 
 const WALLET = "SP1BXRXA0Z67MB6G31FP1R52ZX5GQTZ5008KZG77A";
 
-async function guardian(userBins: { status?: number; body?: unknown }, opts: { activeBinId?: unknown } = {}) {
+async function guardian(userBins: { status?: number; body?: unknown }, opts: Stub = {}) {
   const restore = stubFetch(userBins, opts);
   try { return await runGuardian(WALLET, "dlmm_1"); }
   finally { restore(); }
@@ -210,7 +228,7 @@ check("an empty liquidity value is unreadable, not a wallet holding nothing",
       return json({ data: [{ poolId: "dlmm_10", tvlUsd: 357921, volumeUsd1d: 12992, apr24h: 0.33,
         tokens: { tokenX: { contract: "X", priceUsd: 0.2934, decimals: 6 }, tokenY: { contract: "Y", priceUsd: 0.2493, decimals: 6 } } }] });
     }
-    if (url.includes("/v2/fees/transfer")) return json(6);
+    if (url.includes("/v2/fees/transfer")) return opts.fee === "down" ? json({}, 503) : json("fee" in opts ? opts.fee : 6);
     throw new Error(`unstubbed URL in test: ${url}`);
   }) as typeof fetch;
   try {
@@ -224,6 +242,54 @@ check("an empty liquidity value is unreadable, not a wallet holding nothing",
     globalThis.fetch = original;
   }
 }
+
+// Every figure a gate needs, unread in every shape it can fail in, for a holder whose position really is out of range.
+// Not one of them may advise a rebalance, pass its own gate, or be reported as a figure.
+const outOfRange = { bins: [{ bin_id: 500, userLiquidity: 100 }, { bin_id: 501, userLiquidity: 100 }] };
+const NOT_FIGURES: unknown[] = [undefined, null, 0, -1, "67900", {}];
+const priceGate = (r: any) => r.data.slippage_ok === false && r.data.slippage_pct === null && r.data.pool_price_usd === null
+  && r.data.market_price_usd === null && /could not be checked against the market/.test(r.action);
+const cases: [string, Stub, (r: any) => boolean][] = [
+  ...NOT_FIGURES.map((v): [string, Stub, (r: any) => boolean] => [`the base coin's price reads ${JSON.stringify(v)}`, { app: (p) => { p.tokens.tokenX.priceUsd = v; } }, priceGate]),
+  ...NOT_FIGURES.map((v): [string, Stub, (r: any) => boolean] => [`the quote coin's price reads ${JSON.stringify(v)}`, { app: (p) => { p.tokens.tokenY.priceUsd = v; } }, priceGate]),
+  ...[undefined, null, "0", "", "none"].map((v): [string, Stub, (r: any) => boolean] => [`the active bin's price reads ${JSON.stringify(v)}`, { binPrice: v }, priceGate]),
+  ["the row has no coins at all", { app: (p) => { delete p.tokens; } }, priceGate],
+  ["a coin's decimals are missing", { app: (p) => { delete p.tokens.tokenX.decimals; } }, priceGate],
+  ...[undefined, null, "1722441", Number.NaN].map((v): [string, Stub, (r: any) => boolean] => [`the volume reads ${String(v)}`, { app: (p) => { p.volumeUsd1d = v; } },
+    (r) => r.data.volume_ok === false && r.data.volume_24h_usd === null && /24h volume could not be read/.test(r.action) && !/\$0/.test(r.action)]),
+  ["Bitflow's pool figures do not answer", { app: "down" },
+    (r) => priceGate(r) && r.data.volume_24h_usd === null && r.data.liquidity_usd === null && r.data.apr_24h_pct === null && /did not answer/.test(r.action) && !/\$0|0\.00%/.test(r.action)],
+  ["the pool is not among Bitflow's figures, as a paused pool is not", { app: "absent" },
+    (r) => priceGate(r) && r.data.volume_24h_usd === null && /not in Bitflow's pool list/.test(r.action)],
+  ...["down", null, 0, -3, "6", { transfer_fee_estimate: 6 }].map((v): [string, Stub, (r: any) => boolean] => [`the network fee reads ${JSON.stringify(v)}`, { fee: v },
+    (r) => r.data.gas_ok === false && r.data.gas_estimated_stx === null && /network fee could not be read/.test(r.action)]),
+];
+for (const [name, opts, right] of cases) {
+  const r = await guardian({ body: outOfRange }, opts);
+  check(`out of range, and ${name}: no rebalance is advised, and the figure is said as unread`,
+    r.action.startsWith("CHECK: position out of range") && r.data.can_rebalance === false && r.data.in_range === false && right(r),
+    `${r.action} ${JSON.stringify(r.data)}`);
+}
+
+// In range, the same failures leave the range answer standing: it needs none of those figures.
+const inRangeUnread = await guardian({ body: holderCamel }, { app: "down", fee: "down" });
+check("in range with no pool figures still says in range, and says the yield was not read",
+  inRangeUnread.action.startsWith("HOLD: position in range") && /not read/.test(inRangeUnread.action) && !/0\.00%/.test(inRangeUnread.action), inRangeUnread.action);
+
+// A true zero is a figure: a pool that traded nothing is refused for its volume, not for an unread one.
+const noTrades = await guardian({ body: outOfRange }, { app: (p) => { p.volumeUsd1d = 0; } });
+check("a volume of zero that was read is said as $0, not as unread",
+  noTrades.data.volume_24h_usd === 0 && noTrades.data.volume_ok === false && /24h volume \$0 </.test(noTrades.action) && !/could not be read/.test(noTrades.action), noTrades.action);
+
+// The pool's fee is what the pool list says, or nothing: it used to read 30 whenever the field was missing.
+const feeGiven = await guardian({ body: holderCamel }, { totalFeeBps: "5" });
+const feeMissing = await guardian({ body: holderCamel }, { totalFeeBps: undefined });
+check("the pool's fee is the one given, and null when none is",
+  feeGiven.data.fee_bps === 5 && feeMissing.data.fee_bps === null, `${feeGiven.data.fee_bps} ${feeMissing.data.fee_bps}`);
+
+// The four hour wait this skill never kept. It reported "cooldown_ok: true" on every run, a check that never ran.
+check("no cooldown is claimed, in the data or the headline, whatever an old state file says",
+  r3.action.startsWith("REBALANCE:") && Object.keys(r3.data).every((k) => !/cooldown|last_rebalance/.test(k)), JSON.stringify(r3.data));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

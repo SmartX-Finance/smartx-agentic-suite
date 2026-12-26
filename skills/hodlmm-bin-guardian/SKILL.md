@@ -17,7 +17,7 @@ Monitors Bitflow HODLMM (DLMM) bins to keep LP positions in the active earning r
 
 ## What it does
 
-Fetches live Bitflow HODLMM pool state, the user's actual LP position bins (via wallet address), and compares the user's bin range against the active bin to determine if the position is earning fees. Volume, TVL, APR, and token prices are sourced directly from Bitflow's HODLMM app API, no external oracles. Slippage is measured as the deviation between the HODLMM active-bin price and Bitflow's own reported token price. Also checks estimated gas cost and cooldown before recommending REBALANCE.
+Fetches live Bitflow HODLMM pool state, the user's actual LP position bins (via wallet address), and compares the user's bin range against the active bin to determine if the position is earning fees. Volume, TVL, APR, and token prices are sourced directly from Bitflow's HODLMM app API, no external oracles. Slippage is measured as the deviation between the HODLMM active-bin price and Bitflow's own reported token price. Also checks the 24 hour volume and the estimated gas cost before recommending REBALANCE.
 
 ## Why agents need it
 
@@ -29,6 +29,9 @@ HODLMM positions stop earning fees the moment the market price moves outside the
 - **Mainnet-only.** Bitflow HODLMM API does not support testnet.
 - Refuses to recommend rebalance if 24h pool volume < $10,000 USD.
 - Refuses to recommend rebalance if slippage > 0.5% (HODLMM bin price vs Bitflow app price).
+- Refuses to recommend rebalance if the estimated gas is over 50 STX.
+- Refuses when a figure one of those checks needs could not be read. The figure is then `null` and the reason says it was not read: a check that measured nothing never passes.
+- Keeps no record of past rebalances and enforces no wait between them.
 - Any actual rebalance (add/withdraw liquidity) requires explicit human approval before execution.
 - All price data sourced from Bitflow APIs only, no external oracles.
 
@@ -102,9 +105,6 @@ bun run hodlmm-bin-guardian/hodlmm-bin-guardian.ts run
     "slippage_source": "bitflow-app-price-vs-hodlmm-active-bin",
     "gas_ok": true,
     "gas_estimated_stx": 0.0036,
-    "cooldown_ok": true,
-    "cooldown_remaining_h": 0,
-    "last_rebalance_at": "2026-03-26T16:42:45.000Z",
     "volume_ok": true,
     "volume_24h_usd": 1696135,
     "liquidity_usd": 367280,
@@ -150,9 +150,6 @@ bun run hodlmm-bin-guardian/hodlmm-bin-guardian.ts run
     "slippage_source": "bitflow-app-price-vs-hodlmm-active-bin",
     "gas_ok": true,
     "gas_estimated_stx": 0.0072,
-    "cooldown_ok": true,
-    "cooldown_remaining_h": 0,
-    "last_rebalance_at": "2026-03-26T16:42:45.000Z",
     "volume_ok": true,
     "volume_24h_usd": 1696135,
     "liquidity_usd": 367280,
@@ -203,9 +200,6 @@ what one real run said, not as what that command prints today.
     "slippage_source": "bitflow-app-price-vs-hodlmm-active-bin",
     "gas_ok": true,
     "gas_estimated_stx": 0.0432,
-    "cooldown_ok": true,
-    "cooldown_remaining_h": 0,
-    "last_rebalance_at": "2026-03-26T16:42:45.000Z",
     "volume_ok": true,
     "volume_24h_usd": 1706731,
     "liquidity_usd": 110262,
@@ -230,31 +224,28 @@ All outputs are strict JSON to stdout.
 | Field | Type | Description |
 |---|---|---|
 | `status` | `"success" \| "error"` | Overall result |
-| `action` | `string` | `HOLD`, `REBALANCE`, `CHECK`, or `NO POSITION` with reason |
+| `action` | `string` | `HOLD` (in range), `REBALANCE` (out of range, every check passes), `CHECK` (out of range but a check refuses, or the range could not be told), or `NO POSITION`, with the reason |
 | `data.in_range` | `boolean \| null` | `null` if no wallet provided, or the wallet holds no position |
 | `data.has_position` | `boolean \| null` | Whether the wallet holds liquidity here. `null` when nobody could tell: no wallet given, or the bins came back in a shape whose liquidity figures could not be read |
 | `data.active_bin` | `number` | Pool's current active bin ID |
 | `data.user_bin_range` | `{min,max,count,bins} \| null` | User's liquidity bin range |
 | `data.can_rebalance` | `boolean` | Whether all safety gates pass |
 | `data.refusal_reasons` | `string[] \| null` | Why REBALANCE is blocked |
-| `data.slippage_ok` | `boolean` | Whether price deviation is within cap |
-| `data.slippage_pct` | `number` | `\|hodlmm_price − bitflow_price\| / bitflow_price × 100` |
-| `data.bin_price_raw` | `number` | Raw active bin price from Bitflow bins API |
+| `data.slippage_ok` | `boolean` | Whether price deviation was measured and is within cap |
+| `data.slippage_pct` | `number \| null` | `null` when a price or the coins' decimals were not read. Otherwise `\|hodlmm_price − bitflow_price\| / bitflow_price × 100` |
+| `data.bin_price_raw` | `number \| null` | Raw active bin price from Bitflow bins API |
 | `data.pool_price_usd` | `number \| null` | HODLMM derived USD price: `(bin_price_raw / 1e8) × 10^(xDec − yDec) × tokenY_price_usd` (the bin price is Y per X) |
 | `data.market_price_usd` | `number \| null` | Bitflow app reported token price in USD |
-| `data.slippage_source` | `string` | Price source identifier |
-| `data.gas_ok` | `boolean` | Whether estimated gas is within limit |
-| `data.gas_estimated_stx` | `number` | Estimated STX for 2-txn rebalance |
-| `data.cooldown_ok` | `boolean` | Whether cooldown has elapsed |
-| `data.cooldown_remaining_h` | `number` | Hours until next rebalance allowed |
-| `data.last_rebalance_at` | `string \| null` | ISO timestamp of last recorded rebalance |
-| `data.volume_ok` | `boolean` | Whether 24h volume meets minimum |
-| `data.volume_24h_usd` | `number` | 24h pool volume in USD |
-| `data.liquidity_usd` | `number` | Pool TVL in USD |
-| `data.apr_24h_pct` | `number` | 24h fee APR from Bitflow app API |
+| `data.slippage_source` | `string` | Price source identifier, or `bitflow-price-unavailable` when the comparison could not be made |
+| `data.gas_ok` | `boolean` | Whether the network fee was read and the estimated gas is within limit |
+| `data.gas_estimated_stx` | `number \| null` | Estimated STX for 2-txn rebalance. `null` when the network fee was not read |
+| `data.volume_ok` | `boolean` | Whether 24h volume was read and meets minimum |
+| `data.volume_24h_usd` | `number \| null` | 24h pool volume in USD. `null` when not read |
+| `data.liquidity_usd` | `number \| null` | Pool TVL in USD. `null` when not read |
+| `data.apr_24h_pct` | `number \| null` | 24h fee APR from Bitflow app API. `null` when not read |
 | `data.pool_id` | `string` | Pool identifier |
 | `data.pool_name` | `string` | Human-readable pool name |
-| `data.fee_bps` | `number` | Pool fee in basis points |
+| `data.fee_bps` | `number \| null` | Pool fee in basis points. `null` when the pool list does not give it |
 | `data.position_note` | `string?` | Present when position state needs explanation |
 
 ## Data sources
@@ -287,11 +278,17 @@ All outputs are strict JSON to stdout.
 
 **After:** `Hiro /v2/fees/transfer × 500 bytes × 2 txns × 3× contract multiplier × 1.2 safety buffer`.
 
-### Cooldown: was not tracked, now persistent
+### Cooldown: removed in 2.2.0
 
-**Before:** No state file, cooldown always passing.
+**Before:** The skill said it kept a 4 hour wait between rebalances and reported `cooldown_ok: true` on every run. It read a file that nothing in this library writes, so it never held anything back.
 
-**After:** Reads/writes `~/.hodlmm-guardian-state.json`. Returns `cooldown_remaining_h` on each run.
+**After:** The claim, the file and the fields `cooldown_ok`, `cooldown_remaining_h` and `last_rebalance_at` are gone. The skill keeps no record of past rebalances.
+
+### Prices and figures that could not be read: refused in 2.2.0
+
+**Before:** A missing coin price passed the slippage check with `slippage_pct: 0`, a missing volume read as $0, and a failed fee read was replaced by a made-up rate.
+
+**After:** Each is `null`, its check refuses, and the reason says it could not be read. A position that is out of range while a check refuses opens with `CHECK`; it said `HOLD` before.
 
 ### Frontmatter: stale dependency removed
 
