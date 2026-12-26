@@ -15,7 +15,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { keptUp, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
+import { keptUp, quiet, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
 
 // Before the import: the skill keeps a state file under HOME, and a test must never write the real one. One HOME for
 // every test file of this skill, as the other files here explain.
@@ -43,7 +43,7 @@ function audit(address: (a: string) => Answer, over: { signers?: Answer; supply?
       fn === "get-current-signer-data" ? over.signers ?? { body: REC.signer_data } : over.supply ?? { body: REC.supply },
     addressInfo: async (a: string) => address(a),
     tipHeight: async (): Promise<Answer> => over.tip ?? { body: 979_170 },
-    addressTxs: async (_a: string, after: string | null): Promise<Answer> => (after === null ? over.txs?.[0] : undefined) ?? { body: [] },
+    addressTxs: async (_a: string, after: string | null): Promise<Answer> => (after === null ? over.txs?.[0] : undefined) ?? quiet,
     stacksBurnBlocks: async (): Promise<Answer> => keptUp(over.tip && "body" in over.tip ? over.tip.body as number : 979_170),
     signerChanges: async (): Promise<Answer> => signersSince(over.signers ?? { body: REC.signer_data }, 978_000),
   };
@@ -51,7 +51,7 @@ function audit(address: (a: string) => Answer, over: { signers?: Answer; supply?
   return () => por.runAudit(80, { reserveIo, peg: noPeg, fees: async () => null, heights: async () => null });
 }
 
-const emptied = (a: string): Answer => ({ body: { ...REC.swept_address, address: a } });
+const unreached = (a: string): Answer => ({ body: { address: a, chain_stats: { funded_txo_sum: 546, spent_txo_sum: 0 } } });
 
 /**
  * 4 December 2026: two 51 BTC withdrawals paid out from the signers' address in Bitcoin block 978,794 against about
@@ -67,7 +67,7 @@ const dec4 = (tip: number) => audit((a) => ({ body: { address: a, chain_stats: {
   }] }],
 });
 /**
- * The address held 2,480 BTC since its signers took over, and all of it was paid out in Bitcoin block 978,794. A stand-in
+ * The address received 2,480 BTC under its signers, and all of it was paid out in Bitcoin block 978,794. A stand-in
  * for a loss of more than half; the recipient is made up.
  */
 const gone = (tip: number) => audit((a) => ({ body: { address: a, chain_stats: { funded_txo_sum: 248_000_000_000, spent_txo_sum: 248_000_000_000 } } }), {
@@ -79,7 +79,7 @@ const gone = (tip: number) => audit((a) => ({ body: { address: a, chain_stats: {
   }] }],
 });
 const UNVERIFIED: [string, () => Promise<unknown>][] = [
-  ["the signers' address holds nothing, as the emptied one did", audit(emptied)],
+  ["the signers' address holds dust, and the reserve has not reached it", audit(unreached)],
   ["mempool.space answers 503", audit(() => ({ failed: "HTTP 503" }))],
   ["mempool.space is throttled", audit(() => ({ failed: "throttled, HTTP 429" }))],
   ["mempool.space answers 404", audit(() => ({ failed: "HTTP 404" }))],
@@ -235,7 +235,8 @@ describe("a withdrawal settling is never an exit; a gap that outlasts the window
     const r = await exitFor(IN_RANGE, gone(978_794 + por.RESERVE_SETTLING_BLOCKS));
     expect(r.data.reserve_audit?.hodlmm_signal).toBe("RED");
     expect(r.decision).toBe("EXIT");
-    expect(r.data.exit_reason).toMatch(/verified below its backing/);
+    // It says what the check can and cannot tell, not that sBTC was measured short.
+    expect(r.data.exit_reason).toMatch(/^Reserve signal RED: the sBTC reserve is missing from the signers' address \(reserve_ratio: 0, score: 0\)\. It is gone, or kept at a kind of address the check does not know$/);
     expect(r.data.exit_reason).not.toMatch(/could not be verified/);
   });
 });

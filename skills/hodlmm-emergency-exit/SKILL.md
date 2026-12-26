@@ -40,7 +40,7 @@ Based on these inputs, the decision engine outputs one of three actions, or `ERR
 |----------|-----------|--------|
 | `HOLD` | GREEN + in range | Do nothing. Position is safe and earning. |
 | `WARN` | YELLOW (just under full backing, as a withdrawal still settling reads), a reserve that could not be verified (DATA_UNAVAILABLE), or out-of-range < grace period | Alert operator. Do not add liquidity. Monitor. |
-| `EXIT` | RED (verified below its backing), or out-of-range > grace period whatever the reserve reads | Remove all liquidity via MCP command. |
+| `EXIT` | RED (verified below its backing, or missing from the signers' address it was kept at), or out-of-range > grace period whatever the reserve reads | Remove all liquidity via MCP command. |
 | `ERROR` | The position or pool could not be read, or the input is invalid (`status: "error"`) | Nothing decided, nothing built. Add no liquidity until it runs cleanly. Never an exit. |
 
 ---
@@ -52,7 +52,7 @@ Based on these inputs, the decision engine outputs one of three actions, or `ERR
 - **30-minute cooldown** between exits prevents rapid-fire withdrawals from transient conditions.
 - **Fee read, never guessed.** For an exit with a position, the skill reads the network fee rate (`gas_fee_rate_ustx_per_byte`) and says so in `gas_note`, or says it could not be read. It does not estimate the total fee and does not cap it: the total is set when the withdrawal is built and the wallet shows it before signing. A rate that cannot be read never blocks the way out.
 - **A failed position read = ERROR**: never a false HOLD, and never an EXIT a caller would act on. Nothing is built.
-- **An unverified reserve is never an exit by itself.** `DATA_UNAVAILABLE` from the reserve check says it could not verify, not that sBTC is unbacked. It turns HOLD into WARN and is said beside any range decision; only a reserve verified below its backing exits on reserve grounds. `YELLOW` is treated the same way: just under full backing is how a withdrawal still settling reads, since sBTC pays the bitcoin out before it burns the sBTC, so it warns not to add liquidity and never holds back an exit on range grounds.
+- **An unverified reserve is never an exit by itself.** `DATA_UNAVAILABLE` from the reserve check says it could not verify, not that sBTC is unbacked. It turns HOLD into WARN and is said beside any range decision; only a reserve verified below its backing, or missing from the signers' address it was kept at, exits on reserve grounds. `YELLOW` is treated the same way: just under full backing is how a withdrawal still settling reads, since sBTC pays the bitcoin out before it burns the sBTC, so it warns not to add liquidity and never holds back an exit on range grounds.
 - **In range means liquidity in the active bin.** When the active bin sits in a gap between the bins held, the wallet holds nothing there and earns no fees, so the position is out of range and says the active bin is in a gap.
 - **A verified RED reserve with nothing held** is still `EXIT`, since no liquidity should be added while it holds, but the action says there is nothing to withdraw: no withdrawal is built and `confirm_required` is false. An unverified or YELLOW reserve with nothing held is `WARN`.
 - **A read that cannot be trusted is never an empty wallet.** A bin with a negative liquidity figure, or a pool missing from Bitflow's pool list, is an error: status `error`, decision `ERROR`, with the error named, never "no position".

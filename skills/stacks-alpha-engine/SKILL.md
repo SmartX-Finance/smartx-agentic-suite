@@ -105,7 +105,7 @@ layer enforce the same safety invariants.
 - The minimum received takes each coin at its checked price, so 1,000 USDCx into USDh checked at $0.9866 must bring at least about 1,008.5 USDh at 0.5%, not 995. A dollar coin with no checked price (USDCx, USDh, aeUSDC; aeUSDC never has one) is taken at $1, and the swap's own description says so. The minimum is never above what the prices used imply less the slippage. The only swap first routes today are USDCx to USDh (Hermetica) and USDCx to aeUSDC (Granite), all dollar coins, so no swap first deposit is refused for a missing price; the refusal for a coin with no checked price that is not a dollar coin applies to no route today. An amount too small to set a minimum at all is refused as too small.
 - Hermetica unstake waits a cooldown Hermetica sets per address, up to 30 days: the engine reads it for the wallet on every scan, states it, and provides claim instructions.
 - Granite LP accepts **aeUSDC only** (not sBTC). Engine correctly routes aeUSDC to Granite.
-- Signer rotation guard: the signers' address holding under 50% of the supply is DATA_UNAVAILABLE, not a false RED: that is how an address looks while the signers move the reserve to it, and anyone can send dust to an address. The exception is an address whose own history shows it held at least half since its current signers took over: what it held has left it, so it reads YELLOW while that payout is under 24 blocks old and RED after, with `held_btc` saying how much it held.
+- Signer rotation guard: the signers' address holding under 50% of the supply is DATA_UNAVAILABLE, not a false RED: that is how an address looks while the signers move the reserve to it, and anyone can send dust to an address. The exception is an address the reserve is known to have reached (it has received at least half the supply in all, under signers in charge once only): the reserve has left it, so it reads YELLOW while that payout is under 24 blocks old (about four hours) and RED after, with `reserve_left_address: true`. It is then gone, or at a kind of address this check does not know, and the reason says both.
 - Engine outputs unsigned transaction instructions: it holds no keys and never signs or broadcasts.
 
 ## Output contract
@@ -117,7 +117,7 @@ All commands output JSON to stdout:
   "status": "ok" | "degraded" | "preview" | "refused" | "partial" | "error",
   "command": "scan" | "deploy" | "withdraw" | "rebalance" | "migrate" | "emergency",
   "scout": { "status", "wallet", "available", "balances" (9 tokens), "positions" (4 protocols), "options" (3-tier, each with ytg_ratio + ytg_profitable), "best_move", "break_prices", "data_sources" },
-  "reserve": { "signal": "GREEN|YELLOW|RED|DATA_UNAVAILABLE", "reserve_ratio", "score", "sbtc_circulating", "btc_reserve", "signer_address", "held_btc", "recommendation" },
+  "reserve": { "signal": "GREEN|YELLOW|RED|DATA_UNAVAILABLE", "reserve_ratio", "score", "sbtc_circulating", "btc_reserve", "signer_address", "reserve_left_address", "recommendation" },
   "guardian": { "can_proceed", "refusals", "slippage", "volume", "gas", "cooldown", "prices" },
   "action": { "description", "txids", "details": { "instructions": [...] } },
   "refusal_reasons": ["..."],

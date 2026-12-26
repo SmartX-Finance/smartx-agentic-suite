@@ -536,7 +536,7 @@ interface ReserveResult {
   signal: PorSignal; reserve_ratio: number | null; score: number | null;
   sbtc_circulating: number | null; btc_reserve: number | null; signer_address: string | null;
   /** Set only when the address holds under half the supply: bitcoin it held since the current signers took over. */
-  held_btc: number | null;
+  reserve_left_address: boolean;
   recommendation: string; error?: string;
 }
 
@@ -2820,9 +2820,10 @@ export const RESERVE_YELLOW = 0.995;
  * names the new address before their sweep reaches it (four Bitcoin blocks before, on 16 December 2026), so for a while
  * it holds little or nothing; and anyone can send dust to an address. Neither says sBTC is unbacked.
  *
- * So a reading under it is verified only when the address's own history shows it held at least this share since the
- * current signers took over. Then it is not an address still being filled: what it held has left it. Only the time
- * since they took over counts, because a set that comes back finds its old address emptied by its own last sweep.
+ * So a reading under it is verified only when the reserve is known to have reached the address: it has received at
+ * least this share in all, and its signers have been in charge once only. Then it is not an address still being filled:
+ * what it held has left it. The total it received only ever grows, so no later payment hides that. A set that comes back
+ * finds its old address emptied by its own last sweep, so for one its total proves nothing.
  * Without that proof the reading is "could not verify", never RED.
  */
 export const RESERVE_ROTATION_FLOOR = 0.5;
@@ -2848,6 +2849,13 @@ export const RESERVE_STALL_BLOCKS = 6;
 
 /** Pages of the address's confirmed history read at most, 25 transactions each. Needing more is not a reading. */
 const RESERVE_HISTORY_PAGES = 8;
+
+/**
+ * Hiro's list of transactions to RESERVE_SIGNERS: how many a page holds, and pages read at most. All of them are needed
+ * to know that a set was in charge once only: 11 in the two years to December 2026.
+ */
+export const RESERVE_CHANGES_PAGE = 50;
+export const RESERVE_CHANGES_PAGES = 4;
 
 /** The internal key of the signers' address: the point sBTC fixes for this script version, which nobody can sign for. */
 export const SIGNERS_INTERNAL_KEY = "4a30b2e461b280c0b13a03799096ab1256589153fc4b9c8cead16dc0b6420697";
@@ -2884,8 +2892,8 @@ export type ReserveIo = {
   addressTxs(address: string, afterTxid: string | null): Promise<ReserveAnswer>;
   /** Hiro's newest 30 Bitcoin blocks that Stacks made blocks in, newest first. */
   stacksBurnBlocks(): Promise<ReserveAnswer>;
-  /** Hiro's newest transactions to RESERVE_SIGNERS, newest first. */
-  signerChanges(): Promise<ReserveAnswer>;
+  /** A page of RESERVE_CHANGES_PAGE of Hiro's transactions to RESERVE_SIGNERS, newest first, from after the `skip` newest. */
+  signerChanges(skip: number): Promise<ReserveAnswer>;
 };
 
 /** The registry's current signers: their 33-byte keys as hex, in its order, and how many must sign. */
@@ -2894,24 +2902,24 @@ export type SignerSet = { keys: string[]; threshold: number };
 /** The Bitcoin blocks a payout still counts in: from this height to the tip, `blocks` of them, `stalled` with no Stacks block. */
 export type SettlingWindow = { from: number; blocks: number; stalled: number };
 
-/**
- * What the address's history shows, in satoshis: `paid`, what it paid to anywhere else in the window; and, read only
- * when it holds under RESERVE_ROTATION_FLOOR, `held`, a balance it had since the current signers took over at Bitcoin
- * block `since`.
- */
-export type ReserveHistory = { window: SettlingWindow; paid: number; held: number | null; since: number | null };
+/** What the address paid to anywhere else in the window, in satoshis. */
+export type ReserveHistory = { window: SettlingWindow; paid: number };
+
+/** One successful change of sBTC's signers: the set it put in place, and the Bitcoin block it was mined in. */
+export type SignerChange = { set: SignerSet; height: number };
 
 /**
  * A verified reading with its figures, or the reason there is none. Never a figure from a read that failed.
  * `paid_out_btc` is what the address paid to anywhere else in `window`, read only when its balance alone is under
- * GREEN (null otherwise); `settling` is true when those payouts cover the gap. `held_btc` and `since_block` are set only
- * on a reading under RESERVE_ROTATION_FLOOR: the proof that the address held the reserve and it has left.
+ * GREEN (null otherwise); `settling` is true when those payouts cover the gap. `since_block` is set only on a reading
+ * under RESERVE_ROTATION_FLOOR, where the reserve is known to have reached the address and left it: the Bitcoin block
+ * its signers took over at.
  */
 export type ReserveReading =
   | {
     verified: true; signal: "GREEN" | "YELLOW" | "RED"; ratio: number; btc_reserve: number; sbtc_circulating: number;
     signer_address: string; paid_out_btc: number | null; settling: boolean; window: SettlingWindow | null;
-    held_btc: number | null; since_block: number | null;
+    since_block: number | null;
   }
   | { verified: false; why: string; btc_reserve: null; sbtc_circulating: number | null; signer_address: string | null };
 
@@ -3039,22 +3047,24 @@ export function parseSignerSet(answer: ReserveAnswer): SignerSet | { why: string
 }
 
 /**
- * The confirmed balance of the signers' address from mempool.space, in satoshis. The answer must be for that address,
- * and its confirmed totals whole numbers that add up to a balance bitcoin can have.
+ * The confirmed balance of the signers' address from mempool.space, in satoshis, all it has ever received, and in how
+ * many transactions. The answer must be for that address, and its confirmed totals whole numbers that add up to a
+ * balance bitcoin can have.
  */
-export function parseAddressBalance(answer: ReserveAnswer, address: string): { sats: number } | { why: string } {
+export function parseAddressBalance(answer: ReserveAnswer, address: string): { sats: number; received: number; count: number } | { why: string } {
   if ("failed" in answer) return { why: `mempool.space did not answer for the signers' address ${address} (${answer.failed})` };
   const body = answer.body;
   if (!body || typeof body !== "object" || Array.isArray(body) || (body as Record<string, unknown>).address !== address) {
     return { why: `mempool.space's answer was not for the signers' address ${address}` };
   }
   const stats = (body as Record<string, unknown>).chain_stats;
-  const { funded_txo_sum: funded, spent_txo_sum: spent } = stats && typeof stats === "object" ? stats as Record<string, unknown> : {} as Record<string, unknown>;
+  const { funded_txo_sum: funded, spent_txo_sum: spent, tx_count: count } = stats && typeof stats === "object" ? stats as Record<string, unknown> : {} as Record<string, unknown>;
   if (typeof funded !== "number" || typeof spent !== "number" || !Number.isInteger(funded) || !Number.isInteger(spent)
     || !(spent >= 0) || !(funded >= spent) || !(funded - spent <= RESERVE_MAX_SATS)) {
     return { why: `mempool.space gave confirmed totals for the signers' address ${address} that do not add up` };
   }
-  return { sats: funded - spent };
+  // Asked about only below GREEN, where a sum was received: at least one transaction, when it does not say how many.
+  return { sats: funded - spent, received: funded, count: Number.isSafeInteger(count) ? count as number : 1 };
 }
 
 /** mempool.space's chain tip: a whole block height above zero. */
@@ -3105,49 +3115,69 @@ export function settlingWindow(tip: number, heights: number[]): SettlingWindow |
   return null;
 }
 
+/** One signer set as text: two sets are the same when they give the same address, whatever order their keys are in. */
+const signerSetKey = (set: SignerSet) => `${set.threshold} of ${[...set.keys].sort().join()}`;
+
 /**
- * The Bitcoin block the current signers took over at: the oldest of the newest signer changes in a row that put this
- * same set in place. The newest successful change must be this set, or the two answers are not about the same signers.
+ * One page of Hiro's transactions to RESERVE_SIGNERS, `skip` newer ones left out: the successful signer changes in it,
+ * newest first, and how many transactions there are in all. A page shorter than its own total says it should be is not
+ * read: a change it left out could be the one that matters.
  */
-export function parseSignersSince(answer: ReserveAnswer, set: SignerSet): { height: number } | { why: string } {
-  if ("failed" in answer) return { why: `Hiro did not say when sBTC's signers last changed (${answer.failed})` };
-  const results = answer.body && typeof answer.body === "object" ? (answer.body as Record<string, unknown>).results : undefined;
+export function parseSignerChanges(answer: ReserveAnswer, skip: number): { changes: SignerChange[]; total: number } | { why: string } {
+  // Said without the failure's own words: this stands at the end of a longer sentence about the balance.
+  if ("failed" in answer) return { why: "Hiro did not say when sBTC's signers last changed" };
   const bad = { why: "Hiro gave a list of sBTC signer changes that does not check" };
-  if (!Array.isArray(results)) return bad;
-  const want = [...set.keys].sort().join();
-  let since: number | null = null;
-  let above = Infinity;
+  const { results, total } = answer.body && typeof answer.body === "object" ? answer.body as Record<string, unknown> : {} as Record<string, unknown>;
+  if (!Array.isArray(results) || !Number.isSafeInteger(total)
+    || results.length !== Math.min(RESERVE_CHANGES_PAGE, (total as number) - skip)) return bad;
+  const changes: SignerChange[] = [];
   for (const row of results) {
     const tx = row && typeof row === "object" ? (row as Record<string, unknown>).tx : undefined;
     if (!tx || typeof tx !== "object") return bad;
     const { tx_status, canonical, burn_block_height: height, contract_call: call } = tx as Record<string, unknown>;
     const { contract_id, function_name, function_args: args } = call && typeof call === "object" ? call as Record<string, unknown> : {} as Record<string, unknown>;
     if (contract_id !== RESERVE_SIGNERS || function_name !== RESERVE_SIGNERS_CHANGE || tx_status !== "success" || canonical !== true) continue;
-    if (!Number.isSafeInteger(height) || (height as number) <= 0 || (height as number) > above || !Array.isArray(args)) return bad;
-    above = height as number;
+    if (!Number.isSafeInteger(height) || (height as number) <= 0 || !Array.isArray(args)) return bad;
     // Its arguments, in order: the new signer keys, the aggregate key, how many must sign.
     const value = (i: number) => reserveCallResult({ body: { okay: true, result: (args[i] as { hex?: unknown } | undefined)?.hex } }, "Hiro");
     const keys = value(0);
     const threshold = value(2);
     if ("why" in keys || "why" in threshold || keys.value.type !== "list" || threshold.value.type !== "uint") return bad;
-    const got = keys.value.items.map((k) => (k.type === "buff" ? k.hex : "")).sort().join();
-    if (got !== want || threshold.value.value !== BigInt(set.threshold)) break;
-    since = above;
+    changes.push({
+      set: { keys: keys.value.items.map((k) => (k.type === "buff" ? k.hex : "")), threshold: Number(threshold.value.value) },
+      height: height as number,
+    });
   }
-  return since === null ? { why: "the newest change of sBTC's signers Hiro lists is not the set the registry names" } : { height: since };
+  return { changes, total: total as number };
+}
+
+/**
+ * How the current signers came to be in charge, from every successful change, newest first: the Bitcoin block they took
+ * over at (the first of the newest changes in a row that put this same set in place), whether they had been in charge
+ * before that, and the set they took over from. The newest change must be this set, or the two answers are not about
+ * the same signers.
+ */
+export function signersTookOver(
+  changes: SignerChange[], set: SignerSet,
+): { since: number; returned: boolean; before: SignerSet | null } | { why: string } {
+  if (changes.some((c, i) => i > 0 && c.height > changes[i - 1].height)) return { why: "Hiro gave a list of sBTC signer changes that does not check" };
+  const mine = changes.map((c) => signerSetKey(c.set) === signerSetKey(set));
+  const older = mine.indexOf(false);
+  if (changes.length === 0 || older === 0) return { why: "the newest change of sBTC's signers Hiro lists is not the set the registry names" };
+  if (older < 0) return { since: changes[changes.length - 1].height, returned: false, before: null };
+  return { since: changes[older - 1].height, returned: mine.indexOf(true, older) >= 0, before: changes[older].set };
 }
 
 /**
  * One page of the address's confirmed history, newest first. Each transaction must be confirmed in a whole block, each
- * input must say what it spends and each output carry a whole value. A transaction that spends from the address pays
- * out every output that does not return to it; one that does not spend from it pays out nothing. `change` is what the
- * transaction added to the address's balance, below zero when it took bitcoin away.
+ * input must say what it spends (a block's own reward spends nothing) and each output carry a whole value. A transaction
+ * that spends from the address pays out every output that does not return to it; one that does not pays out nothing.
  */
-export function parsePayoutPage(answer: ReserveAnswer, address: string): { txs: { txid: string; height: number; paid: number; change: number }[] } | { why: string } {
+export function parsePayoutPage(answer: ReserveAnswer, address: string): { txs: { txid: string; height: number; paid: number }[] } | { why: string } {
   if ("failed" in answer) return { why: `mempool.space did not give the history of the signers' address ${address} (${answer.failed})` };
   const bad = { why: `mempool.space gave a history for the signers' address ${address} that does not check` };
   if (!Array.isArray(answer.body)) return bad;
-  const txs: { txid: string; height: number; paid: number; change: number }[] = [];
+  const txs: { txid: string; height: number; paid: number }[] = [];
   for (const t of answer.body) {
     const { txid, status, vin, vout } = t && typeof t === "object" ? t as Record<string, unknown> : {} as Record<string, unknown>;
     const height = status && typeof status === "object" && (status as Record<string, unknown>).confirmed === true
@@ -3155,24 +3185,22 @@ export function parsePayoutPage(answer: ReserveAnswer, address: string): { txs: 
     if (typeof txid !== "string" || !/^[0-9a-f]{64}$/.test(txid) || !Number.isSafeInteger(height) || !Array.isArray(vin) || !Array.isArray(vout)) return bad;
     if (txs.length > 0 && (height as number) > txs[txs.length - 1].height) return bad;
     let spends = false;
-    let change = 0;
     for (const input of vin) {
-      const prev = input && typeof input === "object" ? (input as Record<string, unknown>).prevout : undefined;
+      const { prevout: prev, is_coinbase } = input && typeof input === "object" ? input as Record<string, unknown> : {} as Record<string, unknown>;
+      if (is_coinbase === true && vin.length === 1) continue;
       if (!prev || typeof prev !== "object") return bad;
       const { scriptpubkey_address: from, value } = prev as Record<string, unknown>;
       if (from !== address) continue;
       if (!Number.isSafeInteger(value) || (value as number) < 0) return bad;
       spends = true;
-      change -= value as number;
     }
     let paid = 0;
     for (const output of vout) {
       const value = output && typeof output === "object" ? (output as Record<string, unknown>).value : undefined;
       if (!Number.isSafeInteger(value) || (value as number) < 0) return bad;
-      if ((output as Record<string, unknown>).scriptpubkey_address === address) change += value as number;
-      else paid += value as number;
+      if ((output as Record<string, unknown>).scriptpubkey_address !== address) paid += value as number;
     }
-    txs.push({ txid, height: height as number, paid: spends ? paid : 0, change });
+    txs.push({ txid, height: height as number, paid: spends ? paid : 0 });
   }
   return { txs };
 }
@@ -3265,22 +3293,22 @@ const reserveHeld = (address: string, btc: number, sbtc: number) =>
 /**
  * A balance and a supply that were both read, as a reading. At GREEN the history is not needed (null). Under it, what
  * the address paid elsewhere in the window counts as withdrawals still settling: it can soften a gap to YELLOW, never
- * make GREEN, and only what it leaves is RED. Under RESERVE_ROTATION_FLOOR the reading is verified only when the
- * history shows the address held at least that much since the current signers took over.
+ * make GREEN, and only what it leaves is RED. Under RESERVE_ROTATION_FLOOR the reading is verified only with `since`,
+ * the Bitcoin block its signers took over at, given when the reserve is known to have reached the address.
  */
-export function reserveReading(address: string, sats: number, sbtc: number, history: ReserveHistory | null): ReserveReading {
+export function reserveReading(address: string, sats: number, sbtc: number, history: ReserveHistory | null, since: number | null = null): ReserveReading {
   const btc = sats / 1e8;
   const ratio = reserveRatio(sats, sbtc);
   const figures = { ratio, btc_reserve: btc, sbtc_circulating: sbtc, signer_address: address };
   if (ratio >= RESERVE_GREEN) {
-    return { verified: true, signal: "GREEN", ...figures, paid_out_btc: null, settling: false, window: null, held_btc: null, since_block: null };
+    return { verified: true, signal: "GREEN", ...figures, paid_out_btc: null, settling: false, window: null, since_block: null };
   }
   const low = !(ratio >= RESERVE_ROTATION_FLOOR);
-  if (!history || (low && !(history.held !== null && reserveRatio(history.held, sbtc) >= RESERVE_ROTATION_FLOOR))) {
+  if (!history || (low && since === null)) {
     return {
       verified: false,
       why: low
-        ? `${reserveHeld(address, btc, sbtc)}, under half. An address looks like that while the signers are still moving the reserve to it, so it is not read either way`
+        ? `${reserveHeld(address, btc, sbtc)}, under half. ${RESERVE_FILLING}`
         : `the history of the signers' address ${address} was not read`,
       btc_reserve: null, sbtc_circulating: sbtc, signer_address: address,
     };
@@ -3289,9 +3317,12 @@ export function reserveReading(address: string, sats: number, sbtc: number, hist
   return {
     verified: true, signal: covered >= RESERVE_YELLOW ? "YELLOW" : "RED", ...figures,
     paid_out_btc: history.paid / 1e8, settling: covered >= RESERVE_GREEN, window: history.window,
-    held_btc: low ? (history.held as number) / 1e8 : null, since_block: low ? history.since : null,
+    since_block: low ? since : null,
   };
 }
+
+/** Why an address that the reserve is not known to have reached is not read either way. */
+const RESERVE_FILLING = "An address looks like that while the signers are still moving the reserve to it, so it is not read either way";
 
 /** "fully backed" only when the bitcoin held is at least the sBTC in circulation; just under it, how close. */
 export function reserveBacking(ratio: number): string {
@@ -3309,7 +3340,7 @@ export function reserveShortfall(reading: Extract<ReserveReading, { verified: tr
   const covered = pct((reading.btc_reserve + paid) / reading.sbtc_circulating);
   const { blocks, stalled } = reading.window ?? { blocks: RESERVE_SETTLING_BLOCKS, stalled: 0 };
   const inWindow = `in the last ${blocks} Bitcoin blocks${stalled > 0 ? ` (no Stacks block was reported for ${stalled} of them, and no withdrawal can finish without one)` : ""}`;
-  const low = reading.held_btc !== null;
+  const low = reading.since_block !== null;
   if (reading.settling || (low && reading.signal === "YELLOW")) {
     const looksLike = low
       ? "a very large withdrawal still settling, or the signers moving the reserve to a new address, looks like"
@@ -3323,7 +3354,7 @@ export function reserveShortfall(reading: Extract<ReserveReading, { verified: tr
     ? `; with the ${reserveAmount(paid)} BTC it paid out ${inWindow} added back, ${covered}`
     : `, with no payout ${inWindow} to explain it`;
   if (low) {
-    return `most of the bitcoin behind sBTC has left the signers' address: ${held} (${pct(reading.ratio)}), and it held ${reserveAmount(reading.held_btc as number)} BTC since these signers took over at Bitcoin block ${reading.since_block}${after}. Either it is gone, or the signers now keep it at a kind of address this check does not know`;
+    return `over half of the bitcoin behind sBTC is missing: ${held} (${pct(reading.ratio)})${after}. The reserve had reached that address under these signers, in charge since Bitcoin block ${reading.since_block}, so it is not one still being filled. Either the bitcoin is gone, or the signers now keep it at a kind of address this check does not know`;
   }
   return reading.signal === "RED"
     ? `BTC reserve covers only ${pct(reading.ratio)} of circulating sBTC (${held})${after}`
@@ -3357,10 +3388,17 @@ export async function readReserve(io: ReserveIo): Promise<ReserveReading> {
   const balance = parseAddressBalance(await reserveAsk(() => io.addressInfo(address)), address);
   if ("why" in balance) return unverified(balance.why, sbtc, address);
   // Only a balance under GREEN needs the history: payouts can explain a gap, never close one.
-  if (reserveRatio(balance.sats, total.sbtc) >= RESERVE_GREEN) return reserveReading(address, balance.sats, total.sbtc, null);
-  const history = await readReserveHistory(io, address, set, balance.sats, total.sbtc);
+  const ratio = reserveRatio(balance.sats, total.sbtc);
+  if (ratio >= RESERVE_GREEN) return reserveReading(address, balance.sats, total.sbtc, null);
+  let since: number | null = null;
+  if (!(ratio >= RESERVE_ROTATION_FLOOR)) {
+    const reached = await readReserveReached(io, address, set, balance, total.sbtc);
+    if ("why" in reached) return unverified(reached.why, sbtc, address);
+    since = reached.since;
+  }
+  const history = await readReserveHistory(io, address, balance.count);
   if ("why" in history) return unverified(history.why, sbtc, address);
-  return reserveReading(address, balance.sats, total.sbtc, history);
+  return reserveReading(address, balance.sats, total.sbtc, history, since);
 }
 
 /** A read, its failure kept as an answer: a read that throws is a read that failed, never a crash. */
@@ -3369,56 +3407,74 @@ function reserveAsk(read: () => Promise<ReserveAnswer>): Promise<ReserveAnswer> 
 }
 
 /**
- * What the address's confirmed history shows, newest first: what it paid out in the window, and, when it holds under
- * RESERVE_ROTATION_FLOOR, whether it held at least that much since the current signers took over. That balance is
- * worked back exactly, one transaction at a time, from the one read now.
+ * For an address holding under RESERVE_ROTATION_FLOOR: the Bitcoin block its signers took over at, when the reserve is
+ * known to have reached it since, or why that is not known. When it is not, where the reserve was before says more: still
+ * at the address of the signers before them, or at neither. Neither is no proof of a loss, because the signers can change
+ * and move to a kind of address this check does not know in one step, but it is said.
  */
-async function readReserveHistory(
-  io: ReserveIo, address: string, set: SignerSet, sats: number, sbtc: number,
-): Promise<ReserveHistory | { why: string }> {
-  const low = !(reserveRatio(sats, sbtc) >= RESERVE_ROTATION_FLOOR);
-  const unread = (why: string) => ({
-    why: low ? `${reserveHeld(address, sats / 1e8, sbtc)}, under half, and whether it held more before could not be checked: ${why}` : why,
-  });
-  const [tipRead, blocksRead, changesRead] = await Promise.all([
-    reserveAsk(() => io.tipHeight()),
-    reserveAsk(() => io.stacksBurnBlocks()),
-    low ? reserveAsk(() => io.signerChanges()) : null,
-  ]);
+async function readReserveReached(
+  io: ReserveIo, address: string, set: SignerSet, balance: { sats: number; received: number }, sbtc: number,
+): Promise<{ since: number } | { why: string }> {
+  const under = `${reserveHeld(address, balance.sats / 1e8, sbtc)}, under half`;
+  const unread = (why: string) => ({ why: `${under}, and whether it held the reserve before could not be checked: ${why}` });
+  const changes: SignerChange[] = [];
+  for (let page = 0, total = Infinity; page * RESERVE_CHANGES_PAGE < total; page++) {
+    if (page === RESERVE_CHANGES_PAGES) return unread(`sBTC's signers contract has ${total} transactions, more than this check reads`);
+    const read = parseSignerChanges(await reserveAsk(() => io.signerChanges(page * RESERVE_CHANGES_PAGE)), page * RESERVE_CHANGES_PAGE);
+    if ("why" in read) return unread(read.why);
+    changes.push(...read.changes);
+    total = read.total;
+  }
+  const took = signersTookOver(changes, set);
+  if ("why" in took) return unread(took.why);
+  const half = (sats: number) => reserveRatio(sats, sbtc) >= RESERVE_ROTATION_FLOOR;
+  if (half(balance.received) && !took.returned) return { since: took.since };
+
+  let old: string | null = null;
+  try {
+    old = took.before && signersAddress(took.before);
+  } catch {
+    // Not a set this check can give an address for: said without it.
+  }
+  const before = old && parseAddressBalance(await reserveAsk(() => io.addressInfo(old as string)), old);
+  if (!before || "why" in before || !half(before.received)) return { why: `${under}. ${RESERVE_FILLING}` };
+  const there = `the address the signers used before it, ${old}, holds ${reserveAmount(before.sats / 1e8)} BTC`;
+  return {
+    why: half(before.sats)
+      ? `${under}, and ${there}. ${RESERVE_FILLING}`
+      : `${under}, and so does the one before it: ${there}. It can look like that for a short while as the signers move the reserve. If it goes on, the reserve is gone or the signers keep it at a kind of address this check does not know, so it is not read either way`,
+  };
+}
+
+/** What the address paid out in the window, from its confirmed history of `count` transactions, newest first. */
+async function readReserveHistory(io: ReserveIo, address: string, count: number): Promise<ReserveHistory | { why: string }> {
+  const [tipRead, blocksRead] = await Promise.all([reserveAsk(() => io.tipHeight()), reserveAsk(() => io.stacksBurnBlocks())]);
   const tip = parseTipHeight(tipRead);
-  if ("why" in tip) return unread(tip.why);
+  if ("why" in tip) return tip;
   const stacks = parseStacksBurnBlocks(blocksRead);
-  if ("why" in stacks) return unread(stacks.why);
+  if ("why" in stacks) return stacks;
   const window = settlingWindow(tip.height, stacks.heights);
-  if (!window) return unread("Hiro's list of Bitcoin blocks does not reach back far enough");
-  const since = changesRead ? parseSignersSince(changesRead, set) : null;
-  if (since && "why" in since) return unread(since.why);
+  if (!window) return { why: "Hiro's list of Bitcoin blocks does not reach back far enough" };
 
   let paid = 0;
-  let balance = sats;
-  let held = sats;
+  let seen = 0;
   let after: string | null = null;
   let lowest = Infinity;
   for (let page = 0; page < RESERVE_HISTORY_PAGES; page++) {
     const read = parsePayoutPage(await reserveAsk(() => io.addressTxs(address, after)), address);
-    if ("why" in read) return unread(read.why);
-    if (read.txs.length > 0 && read.txs[0].height > lowest) return unread(`mempool.space gave the history of the signers' address ${address} out of order`);
-    for (const tx of read.txs) {
-      if (tx.height >= window.from) paid += tx.paid;
-      if (since && tx.height > since.height) {
-        balance -= tx.change;
-        if (balance < 0) return unread(`mempool.space's history of the signers' address ${address} does not add up to its balance`);
-        held = Math.max(held, balance);
-      }
-    }
+    if ("why" in read) return read;
+    if (read.txs.length > 0 && read.txs[0].height > lowest) return { why: `mempool.space gave the history of the signers' address ${address} out of order` };
+    for (const tx of read.txs) if (tx.height >= window.from) paid += tx.paid;
+    seen += read.txs.length;
     const last = read.txs[read.txs.length - 1];
-    if (!last || (last.height < window.from && (!since || last.height <= since.height || reserveRatio(held, sbtc) >= RESERVE_ROTATION_FLOOR))) {
-      return { window, paid, held: since ? held : null, since: since ? since.height : null };
-    }
+    if (last && last.height < window.from) return { window, paid };
+    // The history ends inside the window: true of an address this new, so all of it must be here.
+    if (!last && seen < count) return { why: `mempool.space gave ${seen} of the ${count} transactions of the signers' address ${address}` };
+    if (!last) return { window, paid };
     lowest = last.height;
     after = last.txid;
   }
-  return unread(`the signers' address ${address} has more transactions to read than ${RESERVE_HISTORY_PAGES} pages of its history hold`);
+  return { why: `the signers' address ${address} has more transactions to read than ${RESERVE_HISTORY_PAGES} pages of its history hold` };
 }
 // End of the shared sBTC reserve block.
 
@@ -3444,7 +3500,7 @@ const engineReserveIo: ReserveIo = {
     (body): ReserveAnswer => ({ body }),
     (e: unknown): ReserveAnswer => ({ failed: e instanceof Error ? e.message : String(e) }),
   ),
-  signerChanges: () => fetchJson<unknown>(`${HIRO_API}/extended/v2/addresses/${RESERVE_SIGNERS}/transactions?limit=20`).then(
+  signerChanges: (skip) => fetchJson<unknown>(`${HIRO_API}/extended/v2/addresses/${RESERVE_SIGNERS}/transactions?limit=${RESERVE_CHANGES_PAGE}&offset=${skip}`).then(
     (body): ReserveAnswer => ({ body }),
     (e: unknown): ReserveAnswer => ({ failed: e instanceof Error ? e.message : String(e) }),
   ),
@@ -3455,7 +3511,7 @@ export function reserveResultFrom(reading: ReserveReading): ReserveResult {
   if (!reading.verified) {
     return {
       signal: "DATA_UNAVAILABLE", reserve_ratio: null, score: null,
-      sbtc_circulating: reading.sbtc_circulating, btc_reserve: null, signer_address: reading.signer_address, held_btc: null,
+      sbtc_circulating: reading.sbtc_circulating, btc_reserve: null, signer_address: reading.signer_address, reserve_left_address: false,
       recommendation: `Could not verify the sBTC reserve: ${reading.why}. This is not a finding that sBTC is unbacked; writes wait until it reads.`,
       error: reading.why,
     };
@@ -3469,12 +3525,12 @@ export function reserveResultFrom(reading: ReserveReading): ReserveResult {
     sbtc_circulating: reading.sbtc_circulating,
     btc_reserve: reading.btc_reserve,
     signer_address: reading.signer_address,
-    held_btc: reading.held_btc,
+    reserve_left_address: reading.since_block !== null,
     recommendation: signal === "GREEN"
       ? `sBTC ${reserveBacking(ratio)}: ${held}. Safe to proceed.`
       : signal === "YELLOW"
       ? `${reading.settling ? "sBTC reserve below full backing, covered by recent payouts" : ratio >= RESERVE_YELLOW ? "sBTC reserve slightly below full backing" : "sBTC reserve below full backing, mostly covered by recent payouts"}: ${reserveShortfall(reading)}.`
-      : `sBTC reserve verified below its backing: ${reserveShortfall(reading)}. Emergency withdrawal recommended.`,
+      : `${reading.since_block !== null ? "sBTC reserve missing from its address" : "sBTC reserve verified below its backing"}: ${reserveShortfall(reading)}. Emergency withdrawal recommended.`,
   };
 }
 

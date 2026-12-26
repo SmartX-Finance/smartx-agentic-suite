@@ -13,7 +13,7 @@
  * The answers are the ones read live on 7 December 2026 (the reserve check's fixture).
  */
 import { describe, expect, test } from "bun:test";
-import { keptUp, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
+import { keptUp, quiet, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
 
 const arbiter = await import("../hodlmm-rebalance-arbiter.ts");
 const REC = await Bun.file(new URL("../../sbtc-proof-of-reserve/tests/fixtures/reserve-2026-12-07.json", import.meta.url).pathname).json();
@@ -31,7 +31,7 @@ const io = (address: (a: string) => Answer, over: { signers?: Answer; supply?: A
     fn === "get-current-signer-data" ? over.signers ?? { body: REC.signer_data } : over.supply ?? { body: REC.supply },
   addressInfo: async (a: string) => address(a),
   tipHeight: async (): Promise<Answer> => over.tip ?? { body: 979_170 },
-  addressTxs: async (_a: string, after: string | null): Promise<Answer> => (after === null ? over.txs : undefined) ?? { body: [] },
+  addressTxs: async (_a: string, after: string | null): Promise<Answer> => (after === null ? over.txs : undefined) ?? quiet,
   stacksBurnBlocks: async (): Promise<Answer> => keptUp(over.tip && "body" in over.tip ? over.tip.body as number : 979_170),
   signerChanges: async (): Promise<Answer> => signersSince(over.signers ?? { body: REC.signer_data }, 978_000),
 });
@@ -50,7 +50,7 @@ const dec4 = (tip: number) => io((a) => ({ body: { address: a, chain_stats: { fu
   }] },
 });
 /**
- * The address held 2,480 BTC since its signers took over, and all of it was paid out in Bitcoin block 978,794. A stand-in
+ * The address received 2,480 BTC under its signers, and all of it was paid out in Bitcoin block 978,794. A stand-in
  * for a loss of more than half; the recipient is made up.
  */
 const gone = (tip: number) => io((a) => ({ body: { address: a, chain_stats: { funded_txo_sum: 248_000_000_000, spent_txo_sum: 248_000_000_000 } } }), {
@@ -248,12 +248,13 @@ describe("a withdrawal settling never blocks a rebalance as a shortfall; a gap t
     expect(r.reason).toMatch(/verified below its backing/);
   });
 
-  test("an address that held the reserve and lost it is RED, never 'could not verify': the rebalance is blocked, with what it held", async () => {
+  test("an address that held the reserve and lost it is RED, never 'could not verify': the rebalance is blocked, saying what the check can and cannot tell", async () => {
     const { reserve, r } = await verdictWith(gone(978_900));
-    expect([reserve.color, reserve.held_btc, reserve.btc_reserve]).toEqual(["RED", 2480, 0]);
+    expect([reserve.color, reserve.reserve_left_address, reserve.btc_reserve]).toEqual(["RED", true, 0]);
     expect(r.decision).toBe("BLOCKED");
-    expect(r.reason).toMatch(/verified below its backing/);
-    expect(reserve.recommendation).toContain("most of the bitcoin behind sBTC has left the signers' address");
+    expect(r.reason).toContain("the sBTC reserve is missing from the signers' address, so it is gone or kept at a kind of address this check does not know (ratio: 0.0000)");
+    expect(r.blockers).toEqual(["sbtc_reserve: RED, reserve ratio 0.0000, missing from the signers' address"]);
+    expect(reserve.recommendation).toStartWith("sBTC reserve missing from its address: over half of the bitcoin behind sBTC is missing: the signers' address");
     // Two blocks after the payout it is not yet told apart from the signers moving house.
     expect((await verdictWith(gone(978_796))).reserve.color).toBe("YELLOW");
   });

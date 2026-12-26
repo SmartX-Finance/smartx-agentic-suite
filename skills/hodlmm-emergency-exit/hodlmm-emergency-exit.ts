@@ -338,11 +338,14 @@ function makeDecision(
 ): { decision: ExitDecision; reason: string } {
   const signal = audit.hodlmm_signal;
 
-  // Only a reserve verified below its backing is a reason to exit by itself.
+  // Only a reserve verified below its backing, or missing from the address it was kept at, is a reason to exit by itself.
   if (signal === "RED") {
+    const left = audit.breakdown?.reserve_left_address === true;
+    const found = left ? "is missing from the signers' address" : "was verified below its backing";
     return {
       decision: "EXIT",
-      reason: `Reserve signal RED: the sBTC reserve was verified below its backing (reserve_ratio: ${audit.reserve_ratio ?? "null"}, score: ${audit.score ?? "null"})`,
+      reason: `Reserve signal RED: the sBTC reserve ${found} (reserve_ratio: ${audit.reserve_ratio ?? "null"}, score: ${audit.score ?? "null"})`
+        + (left ? ". It is gone, or kept at a kind of address the check does not know" : ""),
     };
   }
 

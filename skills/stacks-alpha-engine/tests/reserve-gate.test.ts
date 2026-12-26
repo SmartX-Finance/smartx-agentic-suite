@@ -15,7 +15,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import * as engineModule from "../stacks-alpha-engine.ts";
-import { keptUp, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
+import { keptUp, quiet, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
 
 const engine = engineModule as unknown as Record<string, Function> & Record<string, unknown>;
 const REC = await Bun.file(new URL("../../sbtc-proof-of-reserve/tests/fixtures/reserve-2026-12-07.json", import.meta.url).pathname).json();
@@ -39,7 +39,7 @@ function io(
       addressInfo: async (a: string) => { asked.push(`address ${a}`); return address(a); },
       tipHeight: async (): Promise<Answer> => { asked.push("tip"); return over.tip ?? { body: 979170 }; },
       // No payout in the window unless a test gives one.
-      addressTxs: async (a: string, after: string | null): Promise<Answer> => { asked.push(`history ${a}`); return over.txs ? over.txs(a, after) : { body: [] }; },
+      addressTxs: async (a: string, after: string | null): Promise<Answer> => { asked.push(`history ${a}`); return over.txs ? over.txs(a, after) : quiet; },
       // Stacks kept up with every Bitcoin block, and the signers took over at block 978,000.
       stacksBurnBlocks: async (): Promise<Answer> => { asked.push("Stacks' Bitcoin blocks"); return keptUp(over.tip && "body" in over.tip ? over.tip.body as number : 979_170); },
       signerChanges: async (): Promise<Answer> => { asked.push("signer changes"); return signersSince(over.signers ?? { body: REC.signer_data }, 978_000); },
@@ -64,7 +64,7 @@ const settling = () => io((a) => ({ body: { address: a, chain_stats: { funded_tx
   }),
 });
 /**
- * The address held 2,480 BTC since its signers took over, and all of it was paid out in Bitcoin block 978,794. A stand-in
+ * The address received 2,480 BTC under its signers, and all of it was paid out in Bitcoin block 978,794. A stand-in
  * for a loss of more than half; the recipient is made up.
  */
 const gone = (tip: number) => io((a) => ({ body: { address: a, chain_stats: { funded_txo_sum: 248_000_000_000, spent_txo_sum: 248_000_000_000 } } }), {
@@ -236,13 +236,13 @@ describe("the class: what each reserve reading does to each write", () => {
     expect(r.recommendation).toMatch(/^sBTC reserve verified below its backing: BTC reserve covers only 90\.00% of circulating sBTC \(/);
     expect(r.recommendation).toMatch(/Emergency withdrawal recommended\.$/);
     expect(r.score).toBe(0);
-    expect(r.held_btc).toBeNull();
+    expect(r.reserve_left_address).toBe(false);
   });
 
-  test("an address that held the reserve and lost it: RED, with what it held, never 'could not verify'", async () => {
+  test("an address that held the reserve and lost it: RED, saying so, never 'could not verify'", async () => {
     const r = await engine.checkReserve(gone(978_900).io);
-    expect([r.signal, r.btc_reserve, r.held_btc]).toEqual(["RED", 0, 2480]);
-    expect(r.recommendation).toMatch(/^sBTC reserve verified below its backing: most of the bitcoin behind sBTC has left the signers' address: /);
+    expect([r.signal, r.btc_reserve, r.reserve_left_address]).toEqual(["RED", 0, true]);
+    expect(r.recommendation).toMatch(/^sBTC reserve missing from its address: over half of the bitcoin behind sBTC is missing: /);
     expect(r.recommendation).toMatch(/Emergency withdrawal recommended\.$/);
   });
 });

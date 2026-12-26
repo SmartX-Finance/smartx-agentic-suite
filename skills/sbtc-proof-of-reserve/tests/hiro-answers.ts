@@ -1,8 +1,9 @@
 /**
- * Hiro's two answers the reserve check asks for only below full backing, built for tests: the Bitcoin blocks Stacks
- * made blocks in, and the changes of sBTC's signers. The other skills that carry the reserve block use this too.
+ * The answers the reserve check asks for only below full backing, built for tests: the Bitcoin blocks Stacks made blocks
+ * in and the changes of sBTC's signers, as Hiro gives them, and a history with no payout in the window, as mempool.space
+ * gives it. The other skills that carry the reserve block use this too.
  */
-import { parseSignerSet, RESERVE_SIGNERS, type ReserveAnswer, type SignerSet } from "../sbtc-proof-of-reserve.ts";
+import { parseSignerSet, RESERVE_CHANGES_PAGE, RESERVE_SIGNERS, type ReserveAnswer, type SignerSet } from "../sbtc-proof-of-reserve.ts";
 
 const hex8 = (n: number) => n.toString(16).padStart(8, "0");
 
@@ -28,8 +29,21 @@ export function signerChange(set: SignerSet, height: number, over: Record<string
   };
 }
 
+/** Hiro's page of these transactions to the signers' contract, newest first, from after the `skip` newest. */
+export const changesPage = (rows: unknown[], skip = 0) =>
+  ({ body: { limit: RESERVE_CHANGES_PAGE, offset: skip, total: rows.length, results: rows.slice(skip, skip + RESERVE_CHANGES_PAGE) } });
+
 /** Hiro's list when the signers the registry answer names took over at `height`; empty when it names none. */
 export function signersSince(registry: ReserveAnswer, height: number) {
   const set = parseSignerSet(registry);
-  return { body: { results: "why" in set ? [] : [signerChange(set, height)] } };
+  return changesPage("why" in set ? [] : [signerChange(set, height)]);
 }
+
+/** A deposit to the signers' address, long before any window: what an address with no recent payout still lists. */
+export const longAgo = {
+  txid: "f".repeat(64), status: { confirmed: true, block_height: 900_000 },
+  vin: [{ prevout: { scriptpubkey_address: "bc1q-a-depositor", value: 100_000 } }],
+  vout: [{ scriptpubkey_address: "bc1p-the-signers", value: 90_000 }],
+};
+/** The history of an address that paid nothing out lately. */
+export const quiet: ReserveAnswer = { body: [longAgo] };

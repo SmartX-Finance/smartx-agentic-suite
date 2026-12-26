@@ -37,7 +37,7 @@ HODLMM bins concentrate liquidity into tight price ranges. If sBTC lost its peg,
 
 - **Read-only.** No transactions are submitted. No funds are moved.
 - **Mainnet only.** All endpoints target Bitcoin and Stacks mainnet production infrastructure.
-- Returns `DATA_UNAVAILABLE` when the reserve cannot be verified: a source that does not answer, an answer that does not check, or an address holding under half the supply with no proof that it held more since its signers took over (which is what an address looks like while the signers move the reserve to it). That is never `GREEN`, and never `RED`, a percentage or advice to exit either: it says it could not verify, and why.
+- Returns `DATA_UNAVAILABLE` when the reserve cannot be verified: a source that does not answer, an answer that does not check, or an address holding under half the supply that the reserve is not known to have reached (which is what an address looks like while the signers move the reserve to it). That is never `GREEN`, and never `RED`, a percentage or advice to exit either: it says it could not verify, and why.
 - Refuses to output `GREEN`, `YELLOW` or `RED` unless the signer set, the BTC balance and the sBTC supply were all read and checked.
 - Prices are used only for the peg figure beside the reserve: the reserve ratio is computed from on-chain data only.
 
@@ -84,7 +84,9 @@ A `GREEN` signal means every sBTC in circulation is backed by at least 0.999 BTC
 
 **A withdrawal still settling is not read as a shortfall.** sBTC pays a withdrawal's bitcoin out of the signers' address first and burns the withdrawn sBTC later (the supply counts it as locked until then), so for a few blocks the address holds less than the supply. When the balance alone is under 0.999, the check also reads the address's confirmed history for the last 24 Bitcoin blocks and counts what it paid to anywhere else as withdrawals still settling. Those payouts can bring a reading up to `YELLOW`, never to `GREEN`; when they cover the whole gap the reading says the address paid that much out recently, which is what a withdrawal still settling looks like, and that it cannot yet be told apart from a loss: payouts are not matched to withdrawal requests. Only what they leave under 0.995 is `RED`. Across 5,740 accepted withdrawals from March 2025 to December 2026 the burn came within 11 blocks of the payout for 99.9% of them and within 19 for every one but a single withdrawal of 0.000143 BTC, which took 243, so 24 blocks covers every withdrawal of any size seen. A drain is itself a payout: it can read `YELLOW` while it is under 24 blocks old, never `GREEN`; once it is older it counts in full, so a drain that leaves the address under 0.995 reads `RED` unless other payouts still inside the window cover it. While Stacks makes no blocks no withdrawal can finish, so a run of more than 6 Bitcoin blocks with no Stacks block does not count towards the 24, during the stall or after it (ordinary Bitcoin blocks that start no Stacks block, 36% of them and never more than 3 in a row over blocks 981,199 to 981,665, count as usual). A history that cannot be read or does not check, or one that needs more than 8 pages, is `DATA_UNAVAILABLE`.
 
-**More than half gone.** The registry names a new signers' address before their sweep reaches it (four Bitcoin blocks before, on 16 December 2026), so an address holding under half the supply is usually one still being filled, and anyone can send dust to an address. It is a verified loss only when the address's own history shows it held at least half the supply since the current signers took over: then what it held has left it. That reads `YELLOW` while the payout is under 24 blocks old, `RED` after, with what it held (`held_btc`) and since which block. One limit, said in the reason itself: if the signers moved the reserve to a kind of address this check does not know, as they did in October 2026, it reads the same way, `YELLOW` for a day and then `RED`. Without that proof it is `DATA_UNAVAILABLE`, with the balance and the reason. When the signers took over is read from the registry's own signer changes, and only the time since then counts: signers that come back find their old address emptied by their own last sweep.
+**More than half gone.** The registry names a new signers' address before their sweep reaches it (four Bitcoin blocks before, on 16 December 2026), so an address holding under half the supply is usually one still being filled, and anyone can send dust to an address. It is a loss only when the reserve is known to have reached the address: the address has received at least half the supply in all, and its signers have been in charge once only (signers that come back find their old address emptied by their own last sweep). Both are lasting facts, so no later payment to the address hides a loss. It reads `YELLOW` while the payout is under 24 Bitcoin blocks old (about four hours), `RED` after, with `reserve_left_address: true` and the block its signers took over at. One limit, said in the reason itself: if the signers move the reserve to a kind of address this check does not know without changing their set, as they did in October 2026, it reads the same way, `YELLOW` for those four hours and then `RED`.
+
+Without that proof it is `DATA_UNAVAILABLE`, with the balance and the reason, and when the address the signers used before it can be derived, whether the reserve is still there. If neither address holds it, the reason says so: the reserve is gone or at a kind of address this check does not know, and it is still not read either way. Two cases stay there and never read `RED`: signers who changed to a new set and then emptied the old address elsewhere, and more than 200 transactions to the signers' contract, which anyone can send, so a list of its changes too long to read whole is said as that.
 
 **The peg figure.** `price_deviation_pct` compares Bitflow's sBTC market price with CoinGecko's Bitcoin price. It exists only when the two agree within 3% and CoinGecko's figure is under 180 seconds old (the rule the scout and the engine use), so it reads a small market gap, never a de-peg: past 3% there is no figure, `peg_source` says why, and nothing is penalised. The reserve ratio is the backing measure.
 
@@ -109,7 +111,7 @@ A `GREEN` signal means every sBTC in circulation is backed by at least 0.999 BTC
     "sbtc_circulating": 1131.93859713,
     "btc_reserve": 1131.9390533,
     "signer_address": "bc1psptt20t7g8u0sz629k4y27c8lqd3kh6zqds4937s2hxecl7d7afsrhteyx",
-    "held_btc": null,
+    "reserve_left_address": false,
     "btc_price_usd": 48539,
     "sbtc_price_usd": 48547,
     "peg_source": "Bitflow's sBTC price against CoinGecko's Bitcoin price, agreeing within 3%"
@@ -119,7 +121,7 @@ A `GREEN` signal means every sBTC in circulation is backed by at least 0.999 BTC
 }
 ```
 
-Every figure in `breakdown` that was not read is `null`, never 0. `held_btc` is set only when the address holds under half the supply and is known to have held more: what it held. When the reserve could not be verified, `score`, `reserve_ratio` and `breakdown` are `null`, `status` is `error`, and `error` holds the reason.
+Every figure in `breakdown` that was not read is `null`, never 0. `reserve_left_address` is `true` only when the address holds under half the supply and the reserve is known to have reached it: it has left. When the reserve could not be verified, `score`, `reserve_ratio` and `breakdown` are `null`, `status` is `error`, and `error` holds the reason.
 
 ---
 
@@ -244,7 +246,7 @@ Neither skill replaces the other. Run the oracle first, then the guardian.
 | Source | Data | Endpoint |
 |--------|------|----------|
 | Hiro Stacks API | sBTC circulating supply, the registry's current signer set, block heights; under 0.999 the Bitcoin blocks Stacks made blocks in, and under 0.5 when the signers last changed | `api.mainnet.hiro.so` |
-| mempool.space | BTC balance at the signers' address, and under 0.999 its chain tip and its last 24 blocks of confirmed history, or under 0.5 its history back to a balance of half the supply or to the signers' last change; fee environment | `mempool.space/api` |
+| mempool.space | BTC balance at the signers' address, and under 0.999 its chain tip and its last 24 blocks of confirmed history; under 0.5, sometimes, the balance at the address the signers used before; fee environment | `mempool.space/api` |
 | Bitflow app pool list | sBTC's market price, for the peg figure | `bff.bitflowapis.finance` |
 | CoinGecko | Bitcoin's price, which Bitflow's sBTC price must agree with | `api.coingecko.com` |
 

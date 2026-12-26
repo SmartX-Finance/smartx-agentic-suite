@@ -18,7 +18,7 @@ description: "Capital protection agent for HODLMM LP positions. Evaluates sBTC r
 - **30-minute cooldown.** After any exit, the skill refuses to output another withdrawal for 30 minutes. Prevents rapid-fire exits from transient conditions.
 - **Fee read, never guessed.** For an exit with a position, the skill reads the network fee rate (`gas_fee_rate_ustx_per_byte`) and says so in `gas_note`, or says it could not be read. It does not estimate the total fee and does not cap it: the total is set when the withdrawal is built and the wallet shows it before signing. A rate that cannot be read never blocks the way out.
 - **A position read that fails is `ERROR` with `status: "error"`.** Nothing was measured, so nothing is decided: never a false HOLD, and never an EXIT a caller would act on. No withdrawal is built.
-- **A reserve that could not be verified is never an exit by itself.** `DATA_UNAVAILABLE` from the reserve check is not a finding that sBTC is unbacked: it turns HOLD into WARN ("do not add liquidity until it reads"), is said beside any range decision, and never adds an exit. `YELLOW`, just under full backing, is the same, and it is how a withdrawal still settling reads: sBTC pays the bitcoin out before it burns the sBTC. Neither ever holds back an exit on range grounds. Only a reserve verified below its backing (`RED`) is an exit on reserve grounds.
+- **A reserve that could not be verified is never an exit by itself.** `DATA_UNAVAILABLE` from the reserve check is not a finding that sBTC is unbacked: it turns HOLD into WARN ("do not add liquidity until it reads"), is said beside any range decision, and never adds an exit. `YELLOW`, just under full backing, is the same, and it is how a withdrawal still settling reads: sBTC pays the bitcoin out before it burns the sBTC. Neither ever holds back an exit on range grounds. Only `RED` is an exit on reserve grounds: a reserve verified below its backing, or missing from the signers' address it was kept at, which is gone or at a kind of address the check does not know, and the reason says which of the two was found.
 
 **Call breakdown per `run`:**
 1. sbtc-proof-of-reserve `runAudit()`: 7 network calls (Hiro, mempool.space, Bitflow, CoinGecko)
@@ -71,7 +71,7 @@ The exit decision is derived from the sBTC reserve signal and bin position:
 | GREEN | No (>2h) | EXIT | Out of range too long. Withdraw. |
 | YELLOW | No position, in range, or out of range < 2h | WARN | Just under full backing, often a withdrawal still settling. Do not add liquidity. Not a reason to exit. |
 | YELLOW | No (>2h) | EXIT | Out of range too long, on range grounds; the YELLOW reading is said beside it. |
-| RED | Any | EXIT | Reserve verified below its backing. Withdraw immediately. |
+| RED | Any | EXIT | Reserve verified below its backing, or missing from the signers' address. Withdraw immediately. |
 | DATA_UNAVAILABLE | No position, in range, or out of range < 2h | WARN | Reserve could not be verified. Do not add liquidity. Not a reason to exit. |
 | DATA_UNAVAILABLE | No (>2h) | EXIT | Out of range too long, on range grounds; the unverified reserve is said beside it. |
 
