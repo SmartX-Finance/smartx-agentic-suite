@@ -778,7 +778,7 @@ export function reserveShortfall(reading: Extract<ReserveReading, { verified: tr
     ? `; with the ${reserveAmount(paid)} BTC it paid out ${inWindow} added back, ${covered}`
     : `, with no payout ${inWindow} to explain it`;
   if (low) {
-    return `most of the bitcoin behind sBTC has left the signers' address: ${held} (${pct(reading.ratio)}), and it held ${reserveAmount(reading.held_btc as number)} BTC since these signers took over at Bitcoin block ${reading.since_block}${after}`;
+    return `most of the bitcoin behind sBTC has left the signers' address: ${held} (${pct(reading.ratio)}), and it held ${reserveAmount(reading.held_btc as number)} BTC since these signers took over at Bitcoin block ${reading.since_block}${after}. Either it is gone, or the signers now keep it at a kind of address this check does not know`;
   }
   return reading.signal === "RED"
     ? `BTC reserve covers only ${pct(reading.ratio)} of circulating sBTC (${held})${after}`

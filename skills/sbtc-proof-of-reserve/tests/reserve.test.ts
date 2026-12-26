@@ -665,6 +665,8 @@ describe("an address holding under half: a loss when it held the reserve and los
     expect(audit.breakdown?.held_btc).toBe(2480);
     expect(audit.recommendation).toContain("most of the bitcoin behind sBTC has left the signers' address");
     expect(audit.recommendation).toContain("it held 2,480 BTC since these signers took over at Bitcoin block 978000, with no payout in the last 24 Bitcoin blocks to explain it");
+    // The one thing it cannot rule out, said: the signers moved it to a kind of address this check does not know.
+    expect(audit.recommendation).toContain("Either it is gone, or the signers now keep it at a kind of address this check does not know");
     expect(audit.recommendation).toContain("Exit HODLMM bins");
   });
 
