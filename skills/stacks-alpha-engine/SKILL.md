@@ -31,7 +31,7 @@ Cross-protocol yield planner covering **all 4 major Stacks DeFi protocols**: Zes
 | Tier (`tier` in the JSON) | The report lists it under | Example |
 |------|-------------|---------|
 | `deploy_now` | "With what you already hold": the coin, or both coins, the option takes is free in the wallet | sBTC, for Zest supply |
-| `swap_first` | "Needs a swap from what you hold": the wallet has a coin free that Bitflow trades for the one it takes | USDCx, for Hermetica's USDh stake |
+| `swap_first` | "Needs a swap from what you hold": the wallet has another coin free, and not the one this option takes | USDCx, for Hermetica's USDh stake |
 | `acquire_to_unlock` | "Needs a coin that is not free in your wallet": nothing it takes is free in the wallet | aeUSDC, for Granite LP |
 
 ## Why agents need it

@@ -57,7 +57,7 @@ Based on these inputs, the decision engine outputs one of three actions, or `ERR
 - **In range means liquidity in the active bin.** When the active bin sits in a gap between the bins held, the wallet holds nothing there and earns no fees, so the position is out of range and says the active bin is in a gap.
 - **A reserve verified below its backing with nothing held** is still `EXIT`, since no liquidity should be added while it holds, but the action says there is nothing to withdraw: no withdrawal is built and `confirm_required` is false. An unverified, YELLOW or missing reserve with nothing held is `WARN`.
 - **A read that cannot be trusted is never an empty wallet.** A bin with a negative liquidity figure, or a pool missing from Bitflow's pool list, is an error: status `error`, decision `ERROR`, with the error named, never "no position".
-- State persisted in `~/.hodlmm-emergency-exit-state.json`: tracks exit history and out-of-range duration.
+- State persisted in `~/.hodlmm-emergency-exit-state.json`: tracks exit history and, for each wallet and pool, when that position was first seen out of range. A time kept by an older version named no position, so it is dropped and the wait starts again.
 
 ---
 
