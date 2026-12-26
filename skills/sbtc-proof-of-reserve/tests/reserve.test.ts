@@ -843,8 +843,8 @@ describe("the settling window while Stacks is stopped", () => {
       const heights: number[] = [];
       let h = tip + 1 - next(2) * next(20);
       for (let i = 0; i < 30; i++) { h -= 1 + (next(4) === 0 ? next(3) : 0) + (next(25) === 0 ? next(40) : 0); heights.push(h); }
-      // Hiro is sometimes a block ahead of mempool.space.
-      if (heights[0] === tip && next(3) === 0) heights.unshift(tip + 1);
+      // Hiro is sometimes a block or more ahead of mempool.space.
+      if (heights[0] === tip) for (let ahead = next(4); ahead > 0; ahead--) heights.splice(0, 0, heights[0] + 1);
       const got = por.settlingWindow(tip, heights);
       const want = byHand(tip, heights.filter((x) => x <= tip));
       if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${heights.join()}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
