@@ -1,0 +1,36 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "smartx-agentic-suite",
+      "dependencies": {
+        "@stacks/network": "7.8.0",
+        "@stacks/transactions": "7.8.0",
+        "commander": "12.1.0",
+        "tiny-secp256k1": "2.2.5",
+      },
+    },
+  },
+  "packages": {
+    "@noble/hashes": ["@noble/hashes@1.1.5", "", {}, "sha512-LTMZiiLc+V4v1Yi16TD6aX2gmtKszNye0pQgbaLqkvhIqP7nVsSaJsWloGQjJfJ8offaoP5GtX3yY5swbcJxxQ=="],
+
+    "@noble/secp256k1": ["@noble/secp256k1@1.7.1", "", {}, "sha512-hOUk6AyBFmqVrv7k5WAw/LpszxVbj9gGN4JRkIX52fdFAj1UA61KXmZDvqVEm+pOyec3+fIeZB02LYa/pWOArw=="],
+
+    "@stacks/common": ["@stacks/common@7.8.0", "", {}, "sha512-gr3f3Ul0rdPIHk7HSBbcGlNWPoXcoiU0vvQjBT3mOX+GEeKyL+9JGNfAiqKMtpwcPO0QQa0sktHv3WcY1k78aA=="],
+
+    "@stacks/network": ["@stacks/network@7.8.0", "", { "dependencies": { "@stacks/common": "^7.8.0" } }, "sha512-LmU7pB4eYbe3HRNNhrFZqhyJ8Px805LyRz4OsYG53o1Cp4k6E/N6HHdfejCU9xNLhIRfSXg7lK7PPA3ralFOeQ=="],
+
+    "@stacks/transactions": ["@stacks/transactions@7.8.0", "", { "dependencies": { "@noble/hashes": "1.1.5", "@noble/secp256k1": "1.7.1", "@stacks/common": "^7.8.0", "@stacks/network": "^7.8.0", "c32check": "^2.0.0" } }, "sha512-joomXgm+P7xgJ4OjUt1I4MnZNbljYK9T2P7mdOzYT7Pyr4WsYrPwril143UYr0981BY+gm9L/n7JN2QfPDwiqA=="],
+
+    "base-x": ["base-x@4.0.1", "", {}, "sha512-uAZ8x6r6S3aUM9rbHGVOIsR15U/ZSc82b3ymnCPsT45Gk1DDvhDPdIgB5MrhirZWt+5K0EEPQH985kNqZgNPFw=="],
+
+    "c32check": ["c32check@2.0.0", "", { "dependencies": { "@noble/hashes": "^1.1.2", "base-x": "^4.0.0" } }, "sha512-rpwfAcS/CMqo0oCqDf3r9eeLgScRE3l/xHDCXhM3UyrfvIn7PrLq63uHh7yYbv8NzaZn5MVsVhIRpQ+5GZ5HyA=="],
+
+    "commander": ["commander@12.1.0", "", {}, "sha512-Vw8qHK3bZM9y/P10u3Vib8o/DdkvA2OtPtZvD871QKjy74Wj1WSKFILMPRPSdUSx5RFK1arlJzEtA4PkFgnbuA=="],
+
+    "tiny-secp256k1": ["tiny-secp256k1@2.2.5", "", { "dependencies": { "uint8array-tools": "0.0.7" } }, "sha512-SayewBxdprZxU7VSugGb/LZsU3zOEtZnT7aCqSEIRtXRO4jpxS5IyWmvGEWVxCdaO8SSyB0OHf1B/VtC3szytg=="],
+
+    "uint8array-tools": ["uint8array-tools@0.0.7", "", {}, "sha512-vrrNZJiusLWoFWBqz5Y5KMCgP9W9hnjZHzZiZRT8oNAkq3d5Z5Oe76jAvVVSRh4U8GGR90N2X1dWtrhvx6L8UQ=="],
+  }
+}

@@ -1,0 +1,4 @@
+# Never fetch a package at run time. Without this, bun answers an import it cannot find by downloading the newest
+# version from npm and running it. Install the locked versions first: bun install --frozen-lockfile --ignore-scripts
+[install]
+auto = "disable"

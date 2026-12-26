@@ -3,8 +3,8 @@
  *
  * Run it from a checkout that has the suite dependencies installed:
  *   bun run skills/stacks-alpha-engine/tests/request-pacing.test.ts
- * Exit code 0 means every case passed. There is no runner in this repo yet, so
- * this file is its own runner, matching `deploy-guards.test.ts`.
+ * Exit code 0 means every case passed. This file is its own runner, which
+ * `tools/run-all-tests.sh` reads by that exit code, matching `deploy-guards.test.ts`.
  *
  * ## What went wrong, measured 2026-09-12
  *

@@ -3,8 +3,8 @@
  *
  * Run it from a checkout with the suite dependencies installed:
  *   bun run skills/hodlmm-bin-guardian/tests/reads-a-position.test.ts
- * Exit code 0 means every case passed. There is no runner in this repo yet, so
- * this file is its own runner, in the shape of the engine's test file.
+ * Exit code 0 means every case passed. This file is its own runner, which
+ * `tools/run-all-tests.sh` reads by that exit code, in the shape of the engine's test file.
  *
  * Why it exists. The sibling test drives the headline function only, and a
  * review proved that is not enough: the skill read `user_liquidity` while the

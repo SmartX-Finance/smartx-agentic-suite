@@ -121,18 +121,21 @@ the local wallet of whoever ran them; both were removed on 8 December 2026, and 
 
 ## Running a skill
 
-Each skill is a [Bun](https://bun.sh) program with a command line entry point. There is no
-`package.json` in this repository yet, so install what the skills need first:
+Each skill is a [Bun](https://bun.sh) program with a command line entry point. Install the packages
+the skills need first, from the lock file:
 
 ```sh
 git clone https://github.com/SmartX-Finance/smartx-agentic-suite.git
 cd smartx-agentic-suite
-bun add commander@12.1.0 @stacks/transactions@7.6.0 @stacks/network@7.6.0 tiny-secp256k1@2.2.4
+bun install --frozen-lockfile --ignore-scripts
 ```
 
-Those are the versions every test file passed with, from a fresh install, on 8 December 2026.
-They pin these four only: what the four pull in is still chosen on the day you install, because
-there is no lockfile yet.
+`package.json` names four packages by exact version, and `bun.lock` holds those and everything they
+pull in, ten in all, each by version and by a hash of its contents, so an install brings exactly
+what was reviewed here or fails. `--ignore-scripts` keeps a package from running anything as it
+installs. Run the skills from this folder: `bunfig.toml` here stops bun from downloading a package
+it cannot find when a skill runs, which it otherwise does with the newest version, and bun reads
+that file only from the folder you run it in.
 
 Then ask a skill what it can do, and check it can reach its data sources:
 
@@ -243,7 +246,10 @@ seven's history went with them, and their state in this repository before the sp
 ```
 skills/     8 skills, each with SKILL.md, AGENT.md, README.md and a TypeScript implementation
 docs/       architecture, safety model and provenance
-tools/      the test runner, and the guard test against signing code in the skills
+tools/      the test runner, and the guard tests: no signing code in the skills, only the locked
+            packages, and only a safe address for the Stacks chain
+
+package.json, bun.lock, bunfig.toml: the packages the skills run on, locked
 ```
 
 ## Contributing

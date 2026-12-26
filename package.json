@@ -1,0 +1,19 @@
+{
+  "name": "smartx-agentic-suite",
+  "private": true,
+  "description": "The packages the skills in this library import, at exact versions. Install them with: bun install --frozen-lockfile --ignore-scripts",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SmartX-Finance/smartx-agentic-suite.git"
+  },
+  "scripts": {
+    "test": "bash tools/run-all-tests.sh"
+  },
+  "dependencies": {
+    "@stacks/network": "7.8.0",
+    "@stacks/transactions": "7.8.0",
+    "commander": "12.1.0",
+    "tiny-secp256k1": "2.2.5"
+  }
+}
