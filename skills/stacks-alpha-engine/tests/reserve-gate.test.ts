@@ -266,6 +266,58 @@ describe("the class: what each reserve reading does to each write", () => {
   });
 });
 
+describe("what the engine says never argues with the reading it stands beside", () => {
+  test("a ratio just under a line is cut, never rounded onto it: 0.9949996 is RED and reported under 0.995", async () => {
+    const wrong: string[] = [];
+    for (const [share, signal, ratio, says] of [
+      [0.9949996, "RED", 0.994999, "covers only 99.49% of circulating sBTC"],
+      [0.9989996, "YELLOW", 0.998999, "(99.89%), just under full backing"],
+      [0.9999996, "GREEN", 0.999999, "sBTC backed within 0.1%"],
+      [0.99501, "YELLOW", 0.995009, "(99.50%), just under full backing"],
+      [0.99901, "GREEN", 0.99901, "sBTC backed within 0.1%"],
+      [1, "GREEN", 1, "sBTC fully backed"],
+    ] as const) {
+      const r = await engine.checkReserve(io(holding(share)).io);
+      if (r.signal !== signal || r.reserve_ratio !== ratio || !String(r.recommendation).includes(says)) wrong.push(`${share}: ${r.signal}, ${r.reserve_ratio}, "${r.recommendation}"`);
+      const rows = (engine.reserveReportRows(r) as string[]).join("\n");
+      if (!rows.includes(`| Reserve ratio | ${ratio} |`)) wrong.push(`${share}: the report says ${rows}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("a reserve this skill has outgrown is not 'try again later': the list only grows, so only an update reads it", () => {
+    const unread = { verified: false, btc_reserve: null, sbtc_circulating: 2480, signer_address: LIVE };
+    const outgrown = engine.reserveResultFrom({ ...unread, why: "sBTC's signers contract lists 201 transactions, and this check reads no more than 200. Reading again will not change that: this skill needs updating", needs_update: true });
+    expect(outgrown.needs_update).toBe(true);
+    expect(outgrown.recommendation).toEndWith("this skill needs updating. This is not a finding that sBTC is unbacked; writes wait until it reads.");
+    expect(engine.reserveRefusal(outgrown, "deploy").action.description).toBe("Write refused until the sBTC reserve can be verified. Withdraw and repay still go through.");
+    // Every other reason is one a later read can cure.
+    const later = engine.reserveResultFrom({ ...unread, why: "mempool.space did not answer" });
+    expect("needs_update" in later).toBe(false);
+    expect(engine.reserveRefusal(later, "deploy").action.description).toBe("Write refused until the sBTC reserve can be verified. Withdraw and repay still go through. Try again later.");
+  });
+
+  test("no refusal reason passes 800 characters, on the longest figures each reading can carry", () => {
+    // What shows a reason cuts it at 800. The longest: every amount with eight decimals, a seven digit block, a long stall.
+    const window = { from: 1, blocks: 184, stalled: 160 };
+    const figures = { verified: true, signer_address: LIVE, sbtc_circulating: 12_481.12345678, settling: false, window };
+    const under = `the signers' address ${LIVE} holds 1,234.56789012 BTC against 12,481.12345678 sBTC in circulation, under half`;
+    const readings: Record<string, unknown> = {
+      "missing, part still there": { ...figures, signal: "RED", ratio: 0.4, btc_reserve: 4_234.56789012, paid_out_btc: 1_123.45678901, since_block: 9_812_345, cut: null },
+      "missing, none there": { ...figures, signal: "RED", ratio: 0, btc_reserve: 0.00012345, paid_out_btc: 1_123.45678901, since_block: 9_812_345, cut: null },
+      "verified short": { ...figures, signal: "RED", ratio: 0.9, btc_reserve: 11_234.56789012, paid_out_btc: 123.45678901, since_block: null, cut: null },
+      "under half, payouts not all counted": { ...figures, signal: "YELLOW", ratio: 0.4, btc_reserve: 4_234.56789012, paid_out_btc: 1_123.45678901, since_block: 9_812_345, cut: 200 },
+      "under half, settling or moving": { ...figures, signal: "YELLOW", ratio: 0.4, btc_reserve: 4_234.56789012, paid_out_btc: 8_246.45678901, settling: true, since_block: 9_812_345, cut: null },
+      "outgrown": { verified: false, btc_reserve: null, sbtc_circulating: 12_481.12345678, signer_address: LIVE, needs_update: true, why: `${under}, and whether it held the reserve before could not be checked: sBTC's signers contract lists 12345 transactions, and this check reads no more than 200. Reading again will not change that: this skill needs updating` },
+      "at neither address": { verified: false, btc_reserve: null, sbtc_circulating: 12_481.12345678, signer_address: LIVE, why: `${under}, and so does the one before it: the address the signers used before it, ${LIVE}, holds 1,234.56789012 BTC. It can look like that for a short while as the signers move the reserve. If it goes on, the reserve is gone or the signers keep it at a kind of address this check does not know, so it is not read either way` },
+    };
+    const lengths = Object.entries(readings).map(([name, reading]) => [name, engine.reserveRefusal(engine.reserveResultFrom(reading), "deploy").refusal_reasons[0].length] as const);
+    expect(lengths.filter(([, n]) => n > 800)).toEqual([]);
+    // And the measure is of the real sentences: the longest is the missing reserve with part of it still there.
+    expect(lengths.sort((a, b) => b[1] - a[1])[0][0]).toBe("missing, part still there");
+  });
+});
+
 describe("the write path and the report use that rule", () => {
   test("every write passes the reserve through the one refusal rule, after 'emergency' has returned", () => {
     expect(SRC).toMatch(/const reserve = await checkReserve\(\);[\s\S]*if \(command === "emergency"\) \{[\s\S]*?\n  \}\n\n  \/\/ The reserve gate[^\n]*\n(?:  \/\/[^\n]*\n)*  const reserveRefused = reserveRefusal\(reserve, command\);\n  if \(reserveRefused\) return \{ status: "refused", command, scout, reserve, \.\.\.reserveRefused \};\n\n  \/\/ Step 3: Guardian check/);

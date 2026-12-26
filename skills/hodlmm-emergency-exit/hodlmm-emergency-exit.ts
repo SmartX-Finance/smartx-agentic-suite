@@ -352,13 +352,17 @@ function makeDecision(
   // The check's own reason goes in the bracket. Without one, that is what is said: its recommendation is a whole
   // answer of its own, and in the bracket it told the person the same thing twice.
   const why = audit.error?.trim();
+  const gone = `Reserve signal RED: the sBTC reserve is missing from the signers' address ${red}. It is gone, or kept at a kind of address the check does not know. The check cannot tell which`;
   const caution = missing
-    ? `Reserve signal RED: the sBTC reserve is missing from the signers' address ${red}. It is gone, or kept at a kind of address the check does not know. The check cannot tell which, so this alone is not an exit. Do not add liquidity, and look for word from sBTC on where its reserve is before you decide to withdraw.`
+    ? `${gone}, so this alone is not an exit. Do not add liquidity, and look for word from sBTC on where its reserve is before you decide to withdraw.`
     : signal === "DATA_UNAVAILABLE"
     ? `The sBTC reserve could not be verified${why ? ` (${why})` : ", and the check gave no reason"}. This is not a finding that sBTC is unbacked, and not a reason to exit. Do not add liquidity until it reads.`
     : signal === "YELLOW"
     ? `Reserve signal YELLOW (reserve_ratio: ${audit.reserve_ratio}, score: ${audit.score}): ${audit.recommendation} YELLOW alone is not an exit. Do not add liquidity while it reads YELLOW.`
     : null;
+  // Beside an exit made on range grounds, a missing reserve is said without "before you decide to withdraw": the
+  // range has already decided, and waiting for word on the reserve would argue with the verdict it stands under.
+  const besideRangeExit = missing ? `${gone}. This exit is for the range, not the reserve. Do not add liquidity.` : caution;
 
   // A warning is headed by what it is about: a missing reserve comes before the position, any other caution after it.
   const beside = (said: string) => !caution ? said : missing ? `${caution} ${said}` : `${said} ${caution}`;
@@ -381,7 +385,7 @@ function makeDecision(
     if (oorHours >= OUT_OF_RANGE_GRACE_H) {
       return {
         decision: "EXIT",
-        reason: `${where} for ${oorHours.toFixed(1)}h (>${OUT_OF_RANGE_GRACE_H}h grace). Active bin: ${position.active_bin}, your bins: [${position.user_bins.join(", ")}].${caution ? ` ${caution}` : ""}`,
+        reason: `${where} for ${oorHours.toFixed(1)}h (>${OUT_OF_RANGE_GRACE_H}h grace). Active bin: ${position.active_bin}, your bins: [${position.user_bins.join(", ")}].${besideRangeExit ? ` ${besideRangeExit}` : ""}`,
       };
     }
 

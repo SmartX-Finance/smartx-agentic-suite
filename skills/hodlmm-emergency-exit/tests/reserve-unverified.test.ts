@@ -241,7 +241,9 @@ describe("a withdrawal settling is never an exit; a gap that outlasts the window
       expect([pName, r.data.reserve_audit?.hodlmm_signal, r.decision]).toEqual([pName, "RED", want]);
       // The reserve heads a warning about it, and the range heads an exit made on range grounds.
       if (want === "WARN") expect(r.data.exit_reason).toMatch(new RegExp(`^${says.replace(/[.()]/g, "\\$&")} (?:No HODLMM position found\\.|Bins in range\\.|Bins out of range for 0\\.0h \\(grace: 2h\\)\\. Monitoring\\.)$`));
-      else expect(r.data.exit_reason).toEndWith(says);
+      // Beside an exit the range has already decided, nothing tells the person to wait before withdrawing.
+      else expect(r.data.exit_reason).toBe("Bins out of range for 3.0h (>2h grace). Active bin: 653, your bins: [500]. Reserve signal RED: the sBTC reserve is missing from the signers' address (reserve_ratio: 0, score: 0). "
+        + "It is gone, or kept at a kind of address the check does not know. The check cannot tell which. This exit is for the range, not the reserve. Do not add liquidity.");
       if (want === "WARN") expect([r.action === `WARN: ${r.data.exit_reason}`, r.data.confirm_required, r.data.mcp_commands]).toEqual([true, false, []]);
       else expect(r.data.exit_reason).toMatch(/^Bins out of range for 3\.0h/);
     }

@@ -54,7 +54,7 @@ It consumes 2 signals: bin drift and sBTC peg health, and applies a priority mat
 
 The arbiter will refuse to recommend REBALANCE when:
 - Any data source is unreachable (30s timeout)
-- sBTC reserve ratio is below 0.995 (peg instability: RED)
+- sBTC reserve reads RED: below 0.995 with recent payouts counted, or missing from the signers' address (`reserve_left_address: true`)
 - Pool TVL is below $10,000
 - 24h volume is below $10,000
 - Price slippage exceeds 0.5%

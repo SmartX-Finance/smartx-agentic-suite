@@ -89,7 +89,7 @@ withdraw zest                        # recover sBTC
 ## Safety notes
 
 - **Safety pipeline enforced on every write**: Scout -> PoR -> Guardian -> Executor
-- **PoR RED blocks every write that adds sBTC exposure**: suggests emergency withdrawal
+- **PoR RED blocks every write that adds sBTC exposure**: suggests emergency withdrawal when the reserve was verified below its backing. When it is missing from its address (`reserve_left_address: true`: gone, or moved to a kind of address the check does not know, as in October 2026) it suggests no withdrawal, since the check cannot tell which
 - **PoR DATA_UNAVAILABLE blocks every write that adds sBTC exposure**: says the reserve could not be verified and why, and suggests nothing; it is not a finding that sBTC is unbacked
 - **PoR YELLOW blocks every write that adds sBTC exposure** until the reserve recovers. A withdrawal still settling reads YELLOW, never RED: sBTC pays a withdrawal's bitcoin out before it burns the sBTC, so a balance under 99.9% first counts what the signers' address paid out in the last 24 Bitcoin blocks as withdrawals still settling (blocks that pass while Stacks is stopped do not count)
 - **`withdraw` and `repay` go through on any PoR signal**: they only take sBTC exposure away
@@ -151,7 +151,7 @@ bin held 12,732.136661 STX and 245.048228 USDCx, so a fee free pair was 51.95767
 2. **Hermetica minting blocked**: `request-mint` needs 4x `trait_reference`. Workaround: Bitflow swap USDCx -> USDh, then stake (the engine has no swap first route from sBTC).
 3. **Hermetica cooldown**: unstaking creates a claim in staking-silo-v1-1, collectable after this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address).
 4. **Non-atomic multi-step**: swap-then-deploy = 2 txs. Capital safe in wallet if tx 2 fails.
-5. **Signer rotation**: the signers' address holding < 50% of the supply is DATA_UNAVAILABLE (not false RED).
+5. **Signer rotation**: the signers' address holding < 50% of the supply is DATA_UNAVAILABLE (not false RED), unless the reserve is known to have reached it and left: that is RED with `reserve_left_address: true`, and no withdrawal is suggested on it.
 6. **YTG never blocks**: it reports the ratio and the deploy proceeds. It used to refuse below 3x, which was a wealth test wearing a safety label, and it was removed.
 
 ## History: the April 2026 PR description
@@ -454,7 +454,7 @@ Specialized agents providing services to other agents, with micropayments settli
 
 - **Safety pipeline: Scout -> Reserve -> Guardian -> Executor**, enforced in code on every write
 - **YTG (Yield-to-Gas) economics**: 7d yield against gas cost on every deploy, reported so the holder can weigh it.
-- **PoR RED blocks every write that adds sBTC exposure**: suggests `emergency` instead. **PoR DATA_UNAVAILABLE blocks the same writes** and says why, suggesting nothing
+- **PoR RED blocks every write that adds sBTC exposure**: suggests `emergency` instead when the reserve was verified below its backing, and suggests nothing when it is missing from its address (`reserve_left_address: true`), which may only have moved. **PoR DATA_UNAVAILABLE blocks the same writes** and says why, suggesting nothing
 - **PoR YELLOW blocks the same writes** until the reserve recovers. `withdraw` and `repay` go through on any PoR signal
 - **Emergency bypasses BOTH the Guardian and PoR**, deliberately, for the reason above. Every other command is gated by both
 - **`postConditionMode` per operation, not one policy.** Granite `deposit` and Hermetica `stake` use **deny**: a mint is not a transfer, so it needs no allowance, measured across 37 recent mainnet stakes that all used deny. Granite `redeem` uses **deny** with four post-conditions. The DLMM swap uses **allow** with a dual pin, deliberately, because protocol fees accrue without emitting transfer events and the pool-side `willSendGte` IS the receive-side protection. Hermetica `unstake` is still **allow** and that is a known defect, not a design: a burn IS attributed to a sender, so deny is achievable, and SmartX refuses the allow instruction today. See the table in SKILL.md for each rationale.
@@ -473,7 +473,7 @@ Specialized agents providing services to other agents, with micropayments settli
 2. **Hermetica minting blocked**: `request-mint` needs 4x `trait_reference`. Workaround: Bitflow swap USDCx -> USDh, then stake (the engine has no swap first route from sBTC).
 3. **Hermetica cooldown**: unstaking creates a claim. USDh available after this wallet's cooldown (read from Hermetica on every scan: 7 days by default in December 2026, up to 30, set per address) via `silo-v1-1.withdraw(claim-id)`.
 4. **Non-atomic multi-step**: swap-then-deploy = 2 txs. Capital safe in wallet if tx 2 fails.
-5. **Signer rotation**: the signers' address holding < 50% of the supply is DATA_UNAVAILABLE (not false RED).
+5. **Signer rotation**: the signers' address holding < 50% of the supply is DATA_UNAVAILABLE (not false RED), unless the reserve is known to have reached it and left: that is RED with `reserve_left_address: true`, and no withdrawal is suggested on it.
 6. **Wallet with no DeFi tokens**: shows "acquire to unlock" tier with instructions for each token.
 7. **YTG never blocks**: low-capital wallets see most options flagged as poor value and may still deploy them. `--force` overrides the 0% APY refusal only, and is not needed for a low ratio.
 8. **Zest 0% APY**: correct: ~0 borrowed against ~650 BTC supplied. Live read, not hardcoded.

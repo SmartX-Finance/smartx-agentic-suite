@@ -537,6 +537,8 @@ interface ReserveResult {
   sbtc_circulating: number | null; btc_reserve: number | null; signer_address: string | null;
   /** True only when the reserve is known to have reached the address and over half of it has left: gone, or moved where this check does not look. */
   reserve_left_address: boolean;
+  /** Present, and true, only when the reserve could not be verified for a reason that trying again cannot cure: the skill must be updated. */
+  needs_update?: true;
   recommendation: string; error?: string;
 }
 
@@ -2829,6 +2831,14 @@ export const RESERVE_YELLOW = 0.995;
 export const RESERVE_ROTATION_FLOOR = 0.5;
 
 /**
+ * A missing reserve with at least this share of the supply still at the address is said as that: the one time the
+ * signers moved the reserve to a kind of address this check did not know, on 20 October 2026, they emptied the old
+ * one, so a part left behind fits a move less well. Under it, what is there may be small payments sent since. It
+ * changes what is said, never the verdict or the advice: a part left behind is still no proof of a loss.
+ */
+export const RESERVE_PART_LEFT = 0.01;
+
+/**
  * Bitcoin blocks for which a payout from the signers' address still counts as a withdrawal settling. sBTC burns a
  * withdrawal's sBTC only after its bitcoin is paid out and confirmed, so for a while the supply still counts sBTC whose
  * bitcoin has left. Over all 5,740 withdrawals accepted from March 2025 to 7 December 2026 the burn came at most 19
@@ -2903,7 +2913,10 @@ export type ReserveIo = {
 /** The registry's current signers: their 33-byte keys as hex, in its order, and how many must sign. */
 export type SignerSet = { keys: string[]; threshold: number };
 
-/** The Bitcoin blocks a payout still counts in: from this height to the tip, `blocks` of them, `stalled` with no Stacks block. */
+/**
+ * The Bitcoin blocks a payout still counts in: from this height to the tip, `blocks` of them. `stalled` counts those in
+ * runs of more than RESERVE_STALL_BLOCKS with no Stacks block, so the blocks with none are at least that many.
+ */
 export type SettlingWindow = { from: number; blocks: number; stalled: number };
 
 /**
@@ -2921,6 +2934,7 @@ export type SignerChange = { set: SignerSet; height: number };
  * GREEN (null otherwise); `settling` is true when those payouts cover the gap. `since_block` is set only on a reading
  * under RESERVE_ROTATION_FLOOR, where the reserve is known to have reached the address and left it: the Bitcoin block
  * its signers took over at. `cut` is the history's: not null when the payouts could not all be counted.
+ * `needs_update` is set on the one reason that reading again cannot cure: a list longer than this check reads.
  */
 export type ReserveReading =
   | {
@@ -2928,7 +2942,7 @@ export type ReserveReading =
     signer_address: string; paid_out_btc: number | null; settling: boolean; window: SettlingWindow | null;
     since_block: number | null; cut: number | null;
   }
-  | { verified: false; why: string; btc_reserve: null; sbtc_circulating: number | null; signer_address: string | null };
+  | { verified: false; why: string; needs_update?: true; btc_reserve: null; sbtc_circulating: number | null; signer_address: string | null };
 
 type ReserveClarity =
   | { type: "uint"; value: bigint }
@@ -3293,6 +3307,27 @@ export function reserveAmount(x: number): string {
 /** The share of the supply a balance covers. */
 const reserveRatio = (sats: number, sbtc: number) => sats / 1e8 / sbtc;
 
+/**
+ * A share cut to `digits` decimals, never rounded up. Every verdict is "at or above a line" or "under it", so a share
+ * rounded up could print as on a line it is under: 99.4996% said as 99.50% beside RED, which means under 99.5%.
+ * `under` is the line the verdict put the share below, and the cut stays below it whatever the arithmetic did. The
+ * allowance is for division alone: 1,239.752 over 2,480 is 49.99% and comes out a hair under it. It is far less than
+ * one satoshi of any supply sBTC can have, so it never lifts a share that is really short of a step.
+ */
+export function reserveFloor(x: number, digits: number, under = Infinity): number {
+  const unit = 10 ** digits;
+  const steps = Math.floor((x + 1e-14) * unit);
+  const line = Math.round(under * unit);
+  return (steps >= line ? line - 1 : steps) / unit;
+}
+
+/** The line a verified reading's share is under, by its signal. GREEN is under none. */
+export const reserveLine = (signal: "GREEN" | "YELLOW" | "RED") =>
+  signal === "RED" ? RESERVE_YELLOW : signal === "YELLOW" ? RESERVE_GREEN : Infinity;
+
+/** A share of the supply as a percentage with two decimals, rounded down and kept under the line named. */
+export const reservePercent = (x: number, under = Infinity) => `${(reserveFloor(x, 4, under) * 100).toFixed(2)}%`;
+
 /** What the address holds against the supply, said. */
 const reserveHeld = (address: string, btc: number, sbtc: number) =>
   `the signers' address ${address} holds ${reserveAmount(btc)} BTC against ${reserveAmount(sbtc)} sBTC in circulation`;
@@ -3343,14 +3378,15 @@ export function reserveBacking(ratio: number): string {
  */
 export function reserveShortfall(reading: Extract<ReserveReading, { verified: true }>): string {
   const held = reserveHeld(reading.signer_address, reading.btc_reserve, reading.sbtc_circulating);
-  const pct = (x: number) => `${(x * 100).toFixed(2)}%`;
-  const paid = reading.paid_out_btc ?? 0;
-  const covered = pct((reading.btc_reserve + paid) / reading.sbtc_circulating);
-  const { blocks, stalled } = reading.window ?? { blocks: RESERVE_SETTLING_BLOCKS, stalled: 0 };
-  const inWindow = `in the last ${blocks} Bitcoin blocks${stalled > 0 ? ` (no Stacks block was reported for ${stalled} of them, and no withdrawal can finish without one)` : ""}`;
   const low = reading.since_block !== null;
+  const share = reservePercent(reading.ratio, low ? RESERVE_ROTATION_FLOOR : reserveLine(reading.signal));
+  const paid = reading.paid_out_btc ?? 0;
+  // Said only where the payouts added back leave it under the same line. From whole satoshis, as the verdict was.
+  const covered = reservePercent(reserveRatio(Math.round(reading.btc_reserve * 1e8) + Math.round(paid * 1e8), reading.sbtc_circulating), reserveLine(reading.signal));
+  const { blocks, stalled } = reading.window ?? { blocks: RESERVE_SETTLING_BLOCKS, stalled: 0 };
+  const inWindow = `in the last ${blocks} Bitcoin blocks${stalled > 0 ? ` (no Stacks block was reported for at least ${stalled} of them, and no withdrawal can finish without one)` : ""}`;
   if (reading.cut !== null) {
-    return `${held} (${pct(reading.ratio)}). Its newest ${reading.cut} transactions are all ${inWindow}, and this check reads no more than those, so what it paid out may not all be counted (${reserveAmount(paid)} BTC in the ones read). Until fewer reach it, this check cannot tell a loss from a withdrawal still settling${low ? " or the signers moving the reserve" : ""}. Anyone can add to them with small payments, so a gap that lasts may be a loss`;
+    return `${held} (${share}). Its newest ${reading.cut} transactions are all ${inWindow}, and this check reads no more than those, so what it paid out may not all be counted (${reserveAmount(paid)} BTC in the ones read). Until fewer reach it, this check cannot tell a loss from a withdrawal still settling${low ? " or the signers moving the reserve" : ""}. Anyone can add to them with small payments, so a gap that lasts may be a loss`;
   }
   if (reading.settling || (low && reading.signal === "YELLOW")) {
     const looksLike = low
@@ -3359,17 +3395,24 @@ export function reserveShortfall(reading: Extract<ReserveReading, { verified: tr
     const until = stalled > 0
       ? `Once Stacks has kept up with ${RESERVE_SETTLING_BLOCKS} Bitcoin blocks after those payouts they no longer count`
       : `Once those payouts are ${RESERVE_SETTLING_BLOCKS} blocks old they no longer count`;
-    return `${held} (${pct(reading.ratio)}), and it paid out ${reserveAmount(paid)} BTC ${inWindow}, which is what ${looksLike}. It cannot yet be told apart from a loss. ${until}, and a gap still there is a shortfall, RED under 99.5%`;
+    return `${held} (${share}), and it paid out ${reserveAmount(paid)} BTC ${inWindow}, which is what ${looksLike}. It cannot yet be told apart from a loss. ${until}, and a gap still there is a shortfall, RED under 99.5%`;
+  }
+  if (low) {
+    // The longest thing this check says, and what shows it gives a reason 800 characters. So the stall is left out
+    // here, where nobody is waiting on the window to pass; every reading that is waiting on it says it.
+    const span = `in the last ${blocks} Bitcoin blocks`;
+    const after = paid > 0 ? `; with the ${reserveAmount(paid)} BTC it paid out ${span} added back, ${covered}` : `, with no payout ${span} to explain it`;
+    const either = reading.ratio >= RESERVE_PART_LEFT
+      ? "Some is still there; when the signers moved it in October 2026 they left none. Either the rest is gone"
+      : "Either the bitcoin is gone";
+    return `over half of the bitcoin behind sBTC is missing: ${held} (${share})${after}. It held the reserve under these signers, in charge since Bitcoin block ${reading.since_block}, so it is not one still being filled. ${either}, or the signers now keep it at a kind of address this check does not know`;
   }
   const after = paid > 0
     ? `; with the ${reserveAmount(paid)} BTC it paid out ${inWindow} added back, ${covered}`
     : `, with no payout ${inWindow} to explain it`;
-  if (low) {
-    return `over half of the bitcoin behind sBTC is missing: ${held} (${pct(reading.ratio)})${after}. The reserve had reached that address under these signers, in charge since Bitcoin block ${reading.since_block}, so it is not one still being filled. Either the bitcoin is gone, or the signers now keep it at a kind of address this check does not know`;
-  }
   return reading.signal === "RED"
-    ? `BTC reserve covers only ${pct(reading.ratio)} of circulating sBTC (${held})${after}`
-    : `${held} (${pct(reading.ratio)})${reading.ratio >= RESERVE_YELLOW ? ", just under full backing" : ""}${after}`;
+    ? `BTC reserve covers only ${share} of circulating sBTC (${held})${after}`
+    : `${held} (${share})${reading.ratio >= RESERVE_YELLOW ? ", just under full backing" : ""}${after}`;
 }
 
 /**
@@ -3404,7 +3447,7 @@ export async function readReserve(io: ReserveIo): Promise<ReserveReading> {
   let since: number | null = null;
   if (!(ratio >= RESERVE_ROTATION_FLOOR)) {
     const reached = await readReserveReached(io, address, set, balance, total.sbtc);
-    if ("why" in reached) return unverified(reached.why, sbtc, address);
+    if ("why" in reached) return { ...unverified(reached.why, sbtc, address), ...(reached.needs_update ? { needs_update: true as const } : {}) };
     since = reached.since;
   }
   const history = await readReserveHistory(io, address, balance.count);
@@ -3425,12 +3468,15 @@ function reserveAsk(read: () => Promise<ReserveAnswer>): Promise<ReserveAnswer> 
  */
 async function readReserveReached(
   io: ReserveIo, address: string, set: SignerSet, balance: { sats: number; received: number }, sbtc: number,
-): Promise<{ since: number } | { why: string }> {
+): Promise<{ since: number } | { why: string; needs_update?: true }> {
   const under = `${reserveHeld(address, balance.sats / 1e8, sbtc)}, under half`;
   const unread = (why: string) => ({ why: `${under}, and whether it held the reserve before could not be checked: ${why}` });
   const changes: SignerChange[] = [];
   for (let page = 0, total = Infinity; page * RESERVE_CHANGES_PAGE < total; page++) {
-    if (page === RESERVE_CHANGES_PAGES) return unread(`sBTC's signers contract has ${total} transactions, more than this check reads`);
+    // Reading again cannot succeed: the list only grows. Said as that, so nobody is told to try later.
+    if (page === RESERVE_CHANGES_PAGES) {
+      return { ...unread(`sBTC's signers contract lists ${total} transactions, and this check reads no more than ${RESERVE_CHANGES_PAGE * RESERVE_CHANGES_PAGES}. Reading again will not change that: this skill needs updating`), needs_update: true };
+    }
     const read = parseSignerChanges(await reserveAsk(() => io.signerChanges(page * RESERVE_CHANGES_PAGE)), page * RESERVE_CHANGES_PAGE);
     if ("why" in read) return unread(read.why);
     changes.push(...read.changes);
@@ -3468,15 +3514,23 @@ async function readReserveHistory(io: ReserveIo, address: string, count: number)
   if (!window) return { why: "Hiro's list of Bitcoin blocks does not reach back far enough" };
 
   let paid = 0;
-  let seen = 0;
   let after: string | null = null;
   let lowest = Infinity;
+  // A transaction listed twice, on one page or across two, is one payout: counted twice it could explain away a real gap.
+  const ids = new Set<string>();
   for (let page = 0; page < RESERVE_HISTORY_PAGES; page++) {
     const read = parsePayoutPage(await reserveAsk(() => io.addressTxs(address, after)), address);
     if ("why" in read) return read;
     if (read.txs.length > 0 && read.txs[0].height > lowest) return { why: `mempool.space gave the history of the signers' address ${address} out of order` };
-    for (const tx of read.txs) if (tx.height >= window.from) paid += tx.paid;
-    seen += read.txs.length;
+    const before = ids.size;
+    for (const tx of read.txs) {
+      if (ids.has(tx.txid)) continue;
+      ids.add(tx.txid);
+      if (tx.height >= window.from) paid += tx.paid;
+    }
+    // A page of nothing new is not the next page: reading on from it would only count the same ones again.
+    if (read.txs.length > 0 && ids.size === before) return { why: `mempool.space gave the same page of the history of the signers' address ${address} twice` };
+    const seen = ids.size;
     const last = read.txs[read.txs.length - 1];
     if (last && last.height < window.from) return { window, paid, cut: null };
     // The history ends inside the window: true of an address this new, so all of it must be here.
@@ -3485,7 +3539,7 @@ async function readReserveHistory(io: ReserveIo, address: string, count: number)
     lowest = last.height;
     after = last.txid;
   }
-  return { window, paid, cut: seen };
+  return { window, paid, cut: ids.size };
 }
 // End of the shared sBTC reserve block.
 
@@ -3525,13 +3579,15 @@ export function reserveResultFrom(reading: ReserveReading): ReserveResult {
       sbtc_circulating: reading.sbtc_circulating, btc_reserve: null, signer_address: reading.signer_address, reserve_left_address: false,
       recommendation: `Could not verify the sBTC reserve: ${reading.why}. This is not a finding that sBTC is unbacked; writes wait until it reads.`,
       error: reading.why,
+      ...(reading.needs_update ? { needs_update: true as const } : {}),
     };
   }
   const { signal, ratio } = reading;
   const held = `${reserveAmount(reading.btc_reserve)} BTC at the signers' address against ${reserveAmount(reading.sbtc_circulating)} sBTC in circulation`;
   return {
     signal,
-    reserve_ratio: round(ratio, 6),
+    // Cut, never rounded up: 0.9949996 printed as 0.995 would sit beside RED, which means under 0.995.
+    reserve_ratio: reserveFloor(ratio, 6, reserveLine(signal)),
     score: signal === "RED" ? 0 : signal === "YELLOW" ? 50 : 100,
     sbtc_circulating: reading.sbtc_circulating,
     btc_reserve: reading.btc_reserve,
@@ -3582,7 +3638,7 @@ export function reserveRefusal(reserve: ReserveResult, command: string): { refus
   }
   return {
     refusal_reasons: [`The sBTC reserve could not be verified, so writes that add sBTC exposure wait. ${reserve.recommendation}`],
-    action: { description: "Write refused until the sBTC reserve can be verified. Withdraw and repay still go through. Try again later." },
+    action: { description: `Write refused until the sBTC reserve can be verified. Withdraw and repay still go through.${reserve.needs_update ? "" : " Try again later."}` },
   };
 }
 
@@ -5750,8 +5806,8 @@ async function _runPipeline(wallet: string, command: string, opts: Record<string
   }
 
   // The reserve gate: below a verified healthy reserve, a write that adds sBTC exposure waits; withdraw and repay go
-  // through. One that could not be verified gives no advice to withdraw; RED points at 'emergency', which has already
-  // returned above.
+  // through. One that could not be verified gives no advice to withdraw, and nor does a RED whose reserve is only missing
+  // from its address; a RED verified below its backing points at 'emergency', which has already returned above.
   const reserveRefused = reserveRefusal(reserve, command);
   if (reserveRefused) return { status: "refused", command, scout, reserve, ...reserveRefused };
 

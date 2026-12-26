@@ -269,3 +269,35 @@ describe("a withdrawal settling never blocks a rebalance as a shortfall; a gap t
     expect((await verdictWith(gone(978_796))).reserve.color).toBe("YELLOW");
   });
 });
+
+describe("what the arbiter says never argues with the reading it stands beside", () => {
+  test("a ratio just under a line is cut, never rounded onto it, in the signal, the reason and the blocker", async () => {
+    const red = await verdictWith(io(holding(0.9949996)));
+    expect([red.reserve.color, red.reserve.reserve_ratio]).toEqual(["RED", 0.994999]);
+    expect(red.r.blockers).toEqual(["sbtc_reserve: RED, reserve ratio 0.9949, verified below its backing"]);
+    expect(red.r.reason).toContain("was verified below its backing (ratio: 0.9949).");
+    expect(red.reserve.recommendation).toContain("covers only 99.49% of circulating sBTC");
+    const yellow = await verdictWith(io(holding(0.9989996)));
+    expect([yellow.reserve.color, yellow.reserve.reserve_ratio]).toEqual(["YELLOW", 0.998999]);
+    expect(yellow.r.blockers[0]).toStartWith("sbtc_reserve: YELLOW, reserve ratio 0.9989: ");
+    const green = arbiter.reserveSignalFrom(await arbiter.readReserve(io(holding(0.9999996))));
+    expect([green.color, green.reserve_ratio]).toEqual(["GREEN", 0.999999]);
+    expect(green.recommendation).toStartWith("sBTC backed within 0.1%");
+  });
+
+  test("a reserve this skill has outgrown is not 'fix data sources': only an update reads it", async () => {
+    const unread = { verified: false as const, btc_reserve: null, sbtc_circulating: 2480, signer_address: LIVE };
+    const verdict = async (reading: Parameters<typeof arbiter.reserveSignalFrom>[0]) => {
+      const reserve = arbiter.reserveSignalFrom(reading);
+      const restore = stubPool();
+      try { return { reserve, r: await arbiter.evaluateArbiter(WALLET, "dlmm_1", { reserve: async () => reserve }) }; }
+      finally { restore(); }
+    };
+    const outgrown = await verdict({ ...unread, why: "sBTC's signers contract lists 201 transactions, and this check reads no more than 200. Reading again will not change that: this skill needs updating", needs_update: true });
+    expect([outgrown.reserve.needs_update, outgrown.r.decision]).toEqual([true, "DEGRADED"]);
+    expect(outgrown.r.reason).toEndWith("this skill needs updating. This is not a finding that sBTC is unbacked.). Do not rebalance on this result. Retrying will not read the reserve until this skill is updated.");
+    const later = await verdict({ ...unread, why: "mempool.space did not answer" });
+    expect("needs_update" in later.reserve).toBe(false);
+    expect(later.r.reason).toEndWith("Do not rebalance on this result. Fix data sources before retrying.");
+  });
+});
