@@ -231,13 +231,20 @@ describe("a withdrawal settling is never an exit; a gap that outlasts the window
     expect(r.data.exit_reason).toMatch(/verified below its backing/);
   });
 
-  test("an address that held the reserve and lost it is an exit once the payout is older than the window, never 'could not be verified'", async () => {
-    const r = await exitFor(IN_RANGE, gone(978_794 + por.RESERVE_SETTLING_BLOCKS));
-    expect(r.data.reserve_audit?.hodlmm_signal).toBe("RED");
-    expect(r.decision).toBe("EXIT");
-    // It says what the check can and cannot tell, not that sBTC was measured short.
-    expect(r.data.exit_reason).toMatch(/^Reserve signal RED: the sBTC reserve is missing from the signers' address \(reserve_ratio: 0, score: 0\)\. It is gone, or kept at a kind of address the check does not know$/);
-    expect(r.data.exit_reason).not.toMatch(/could not be verified/);
+  test("a reserve missing from its address, against every position: a warning that says what the check cannot tell, never an exit on it, and never holding back an exit on range grounds", async () => {
+    // October 2026: the signers moved a full reserve to a new kind of address, and this skill told holders to exit.
+    const says = "Reserve signal RED: the sBTC reserve is missing from the signers' address (reserve_ratio: 0, score: 0). It is gone, or kept at a kind of address the check does not know. "
+      + "The check cannot tell which, so this alone is not an exit. Do not add liquidity, and look for word from sBTC on where its reserve is before you decide to withdraw.";
+    for (const [pName, position, since, want] of positions) {
+      rmSync(STATE, { force: true });
+      const r = await exitFor(position, gone(978_794 + por.RESERVE_SETTLING_BLOCKS), since);
+      expect([pName, r.data.reserve_audit?.hodlmm_signal, r.decision]).toEqual([pName, "RED", want]);
+      // The reserve heads a warning about it, and the range heads an exit made on range grounds.
+      if (want === "WARN") expect(r.data.exit_reason).toMatch(new RegExp(`^${says.replace(/[.()]/g, "\\$&")} (?:No HODLMM position found\\.|Bins in range\\.|Bins out of range for 0\\.0h \\(grace: 2h\\)\\. Monitoring\\.)$`));
+      else expect(r.data.exit_reason).toEndWith(says);
+      if (want === "WARN") expect([r.action === `WARN: ${r.data.exit_reason}`, r.data.confirm_required, r.data.mcp_commands]).toEqual([true, false, []]);
+      else expect(r.data.exit_reason).toMatch(/^Bins out of range for 3\.0h/);
+    }
   });
 });
 

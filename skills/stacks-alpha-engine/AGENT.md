@@ -16,7 +16,7 @@ description: "Yield planner that scans 9 tokens across 4 Stacks DeFi protocols, 
 3. If user requests a write operation (deploy, withdraw, rebalance, migrate):
    a. Run Scout: read current state across all protocols
    b. Run Reserve (PoR): verify sBTC backing
-   c. If PoR RED -> refuse a write that adds sBTC exposure, suggest `emergency`. If PoR DATA_UNAVAILABLE -> refuse it, say the reserve could not be verified and why, suggest nothing
+   c. If PoR RED -> refuse a write that adds sBTC exposure, suggest `emergency`; with `reserve_left_address: true` suggest nothing: the reserve is gone or moved, and the check cannot tell which. If PoR DATA_UNAVAILABLE -> refuse it, say the reserve could not be verified and why, suggest nothing
    d. If PoR YELLOW -> refuse it, explain the reserve is just under full backing, or below it and covered by recent payouts
    e. If PoR GREEN, or the write is `withdraw` or `repay` (they only take exposure away) -> proceed to Guardian
    f. Run Guardian: check all 5 gates
@@ -92,7 +92,7 @@ description: "Yield planner that scans 9 tokens across 4 Stacks DeFi protocols, 
 
 ## Emergency Protocol
 
-When PoR signal is RED or user runs `emergency`:
+When the user runs `emergency` (the engine never runs it by itself; it suggests it when the reserve is verified short):
 1. Skip all Guardian gates (speed > safety checks)
 2. Withdraw HODLMM positions (all pools)
 3. Withdraw Zest supply

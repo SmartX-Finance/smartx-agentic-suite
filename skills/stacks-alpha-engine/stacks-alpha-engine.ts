@@ -535,7 +535,7 @@ type PorSignal = "GREEN" | "YELLOW" | "RED" | "DATA_UNAVAILABLE";
 interface ReserveResult {
   signal: PorSignal; reserve_ratio: number | null; score: number | null;
   sbtc_circulating: number | null; btc_reserve: number | null; signer_address: string | null;
-  /** Set only when the address holds under half the supply: bitcoin it held since the current signers took over. */
+  /** True only when the reserve is known to have reached the address and over half of it has left: gone, or moved where this check does not look. */
   reserve_left_address: boolean;
   recommendation: string; error?: string;
 }
@@ -2835,7 +2835,7 @@ export const RESERVE_ROTATION_FLOOR = 0.5;
  * blocks after the payout (99.9% within 11), apart from one 0.000143 BTC payout at 243. A gap the payouts in this
  * window do not cover is a real one, and a payout older than the window no longer counts, so a drain that leaves the
  * address under YELLOW reads RED at most this many blocks after it confirms, unless other payouts in the window
- * cover it or Stacks stops (below).
+ * cover it, the window holds too many transactions to count (RESERVE_HISTORY_PAGES) or Stacks stops (below).
  */
 export const RESERVE_SETTLING_BLOCKS = 24;
 
@@ -2847,7 +2847,11 @@ export const RESERVE_SETTLING_BLOCKS = 24;
  */
 export const RESERVE_STALL_BLOCKS = 6;
 
-/** Pages of the address's confirmed history read at most, 25 transactions each. Needing more is not a reading. */
+/**
+ * Pages of the address's confirmed history read at most, 25 transactions each. Anyone can send the address small
+ * payments, so a window that needs more is no failed read: the gap was read, and only what explains it was not, so it
+ * is YELLOW. Payments can hold a loss at YELLOW that way, never hide it.
+ */
 const RESERVE_HISTORY_PAGES = 8;
 
 /**
@@ -2902,8 +2906,11 @@ export type SignerSet = { keys: string[]; threshold: number };
 /** The Bitcoin blocks a payout still counts in: from this height to the tip, `blocks` of them, `stalled` with no Stacks block. */
 export type SettlingWindow = { from: number; blocks: number; stalled: number };
 
-/** What the address paid to anywhere else in the window, in satoshis. */
-export type ReserveHistory = { window: SettlingWindow; paid: number };
+/**
+ * What the address paid to anywhere else in the window, in satoshis. `cut` is null when the window was read whole; when
+ * it holds more transactions than this reads, it is how many were read, and `paid` is what those paid out.
+ */
+export type ReserveHistory = { window: SettlingWindow; paid: number; cut: number | null };
 
 /** One successful change of sBTC's signers: the set it put in place, and the Bitcoin block it was mined in. */
 export type SignerChange = { set: SignerSet; height: number };
@@ -2913,13 +2920,13 @@ export type SignerChange = { set: SignerSet; height: number };
  * `paid_out_btc` is what the address paid to anywhere else in `window`, read only when its balance alone is under
  * GREEN (null otherwise); `settling` is true when those payouts cover the gap. `since_block` is set only on a reading
  * under RESERVE_ROTATION_FLOOR, where the reserve is known to have reached the address and left it: the Bitcoin block
- * its signers took over at.
+ * its signers took over at. `cut` is the history's: not null when the payouts could not all be counted.
  */
 export type ReserveReading =
   | {
     verified: true; signal: "GREEN" | "YELLOW" | "RED"; ratio: number; btc_reserve: number; sbtc_circulating: number;
     signer_address: string; paid_out_btc: number | null; settling: boolean; window: SettlingWindow | null;
-    since_block: number | null;
+    since_block: number | null; cut: number | null;
   }
   | { verified: false; why: string; btc_reserve: null; sbtc_circulating: number | null; signer_address: string | null };
 
@@ -3293,7 +3300,8 @@ const reserveHeld = (address: string, btc: number, sbtc: number) =>
 /**
  * A balance and a supply that were both read, as a reading. At GREEN the history is not needed (null). Under it, what
  * the address paid elsewhere in the window counts as withdrawals still settling: it can soften a gap to YELLOW, never
- * make GREEN, and only what it leaves is RED. Under RESERVE_ROTATION_FLOOR the reading is verified only with `since`,
+ * make GREEN, and only what it leaves is RED. Payouts that could not all be counted (`cut`) may cover the gap or not, so
+ * that is never RED either. Under RESERVE_ROTATION_FLOOR the reading is verified only with `since`,
  * the Bitcoin block its signers took over at, given when the reserve is known to have reached the address.
  */
 export function reserveReading(address: string, sats: number, sbtc: number, history: ReserveHistory | null, since: number | null = null): ReserveReading {
@@ -3301,7 +3309,7 @@ export function reserveReading(address: string, sats: number, sbtc: number, hist
   const ratio = reserveRatio(sats, sbtc);
   const figures = { ratio, btc_reserve: btc, sbtc_circulating: sbtc, signer_address: address };
   if (ratio >= RESERVE_GREEN) {
-    return { verified: true, signal: "GREEN", ...figures, paid_out_btc: null, settling: false, window: null, since_block: null };
+    return { verified: true, signal: "GREEN", ...figures, paid_out_btc: null, settling: false, window: null, since_block: null, cut: null };
   }
   const low = !(ratio >= RESERVE_ROTATION_FLOOR);
   if (!history || (low && since === null)) {
@@ -3315,9 +3323,9 @@ export function reserveReading(address: string, sats: number, sbtc: number, hist
   }
   const covered = reserveRatio(sats + history.paid, sbtc);
   return {
-    verified: true, signal: covered >= RESERVE_YELLOW ? "YELLOW" : "RED", ...figures,
+    verified: true, signal: covered >= RESERVE_YELLOW || history.cut !== null ? "YELLOW" : "RED", ...figures,
     paid_out_btc: history.paid / 1e8, settling: covered >= RESERVE_GREEN, window: history.window,
-    since_block: low ? since : null,
+    since_block: low ? since : null, cut: history.cut,
   };
 }
 
@@ -3341,6 +3349,9 @@ export function reserveShortfall(reading: Extract<ReserveReading, { verified: tr
   const { blocks, stalled } = reading.window ?? { blocks: RESERVE_SETTLING_BLOCKS, stalled: 0 };
   const inWindow = `in the last ${blocks} Bitcoin blocks${stalled > 0 ? ` (no Stacks block was reported for ${stalled} of them, and no withdrawal can finish without one)` : ""}`;
   const low = reading.since_block !== null;
+  if (reading.cut !== null) {
+    return `${held} (${pct(reading.ratio)}). Its newest ${reading.cut} transactions are all ${inWindow}, and this check reads no more than those, so what it paid out may not all be counted (${reserveAmount(paid)} BTC in the ones read). Until fewer reach it, this check cannot tell a loss from a withdrawal still settling${low ? " or the signers moving the reserve" : ""}. Anyone can add to them with small payments, so a gap that lasts may be a loss`;
+  }
   if (reading.settling || (low && reading.signal === "YELLOW")) {
     const looksLike = low
       ? "a very large withdrawal still settling, or the signers moving the reserve to a new address, looks like"
@@ -3467,14 +3478,14 @@ async function readReserveHistory(io: ReserveIo, address: string, count: number)
     for (const tx of read.txs) if (tx.height >= window.from) paid += tx.paid;
     seen += read.txs.length;
     const last = read.txs[read.txs.length - 1];
-    if (last && last.height < window.from) return { window, paid };
+    if (last && last.height < window.from) return { window, paid, cut: null };
     // The history ends inside the window: true of an address this new, so all of it must be here.
     if (!last && seen < count) return { why: `mempool.space gave ${seen} of the ${count} transactions of the signers' address ${address}` };
-    if (!last) return { window, paid };
+    if (!last) return { window, paid, cut: null };
     lowest = last.height;
     after = last.txid;
   }
-  return { why: `the signers' address ${address} has more transactions to read than ${RESERVE_HISTORY_PAGES} pages of its history hold` };
+  return { window, paid, cut: seen };
 }
 // End of the shared sBTC reserve block.
 
@@ -3529,8 +3540,10 @@ export function reserveResultFrom(reading: ReserveReading): ReserveResult {
     recommendation: signal === "GREEN"
       ? `sBTC ${reserveBacking(ratio)}: ${held}. Safe to proceed.`
       : signal === "YELLOW"
-      ? `${reading.settling ? "sBTC reserve below full backing, covered by recent payouts" : ratio >= RESERVE_YELLOW ? "sBTC reserve slightly below full backing" : "sBTC reserve below full backing, mostly covered by recent payouts"}: ${reserveShortfall(reading)}.`
-      : `${reading.since_block !== null ? "sBTC reserve missing from its address" : "sBTC reserve verified below its backing"}: ${reserveShortfall(reading)}. Emergency withdrawal recommended.`,
+      ? `${reading.cut !== null ? "sBTC reserve below full backing, recent payouts not all counted" : reading.settling ? "sBTC reserve below full backing, covered by recent payouts" : ratio >= RESERVE_YELLOW ? "sBTC reserve slightly below full backing" : "sBTC reserve below full backing, mostly covered by recent payouts"}: ${reserveShortfall(reading)}.`
+      : reading.since_block !== null
+      ? `sBTC reserve missing from its address: ${reserveShortfall(reading)}. This check cannot tell which, so on its own it is not a reason to withdraw: look for word from sBTC on where its reserve is.`
+      : `sBTC reserve verified below its backing: ${reserveShortfall(reading)}. Emergency withdrawal recommended.`,
   };
 }
 
@@ -3545,8 +3558,9 @@ const RESERVE_EXPOSURE_FREE = new Set(["withdraw", "repay"]);
 /**
  * What the reserve does to a write. GREEN lets every write on to the guardian gates, and withdraw and repay go on
  * whatever the reserve reads: taking money out or paying a loan down adds no sBTC risk. Anything else is refused on
- * YELLOW (a withdrawal settling included), on RED, which points at an emergency withdrawal, and on a reserve that could
- * not be verified, which tells nobody to withdraw: nothing was found wrong, only nothing could be checked.
+ * YELLOW (a withdrawal settling included), on RED, which points at an emergency withdrawal when the reserve was found
+ * short and not when it is only missing from its address, and on a reserve that could not be verified, which tells nobody
+ * to withdraw: nothing was found wrong, only nothing could be checked.
  */
 export function reserveRefusal(reserve: ReserveResult, command: string): { refusal_reasons: string[]; action?: { description: string } } | null {
   if (reserve.signal === "GREEN" || RESERVE_EXPOSURE_FREE.has(command)) return null;
@@ -3559,7 +3573,11 @@ export function reserveRefusal(reserve: ReserveResult, command: string): { refus
   if (reserve.signal === "RED") {
     return {
       refusal_reasons: [`PoR signal: RED, ${reserve.recommendation}`],
-      action: { description: "Write refused. Run 'emergency' to withdraw all positions; withdraw and repay also go through." },
+      action: {
+        description: reserve.reserve_left_address
+          ? "Write refused: it would add sBTC exposure. Withdraw and repay still go through."
+          : "Write refused. Run 'emergency' to withdraw all positions; withdraw and repay also go through.",
+      },
     };
   }
   return {

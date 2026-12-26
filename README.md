@@ -67,7 +67,7 @@ bins; a position earns trading fees only while the price is inside its range.
 | Stage | Skill | What it decides |
 |---|---|---|
 | **Scan** | `zbg-yield-scout` | Where your sBTC, STX and USDCx sit across Zest, HODLMM and Granite, and what the best safe move is |
-| **Verify** | `sbtc-proof-of-reserve` | Whether the sBTC peg is actually backed, scored 0 to 100 with a GREEN, YELLOW or RED verdict, or says it could not verify |
+| **Verify** | `sbtc-proof-of-reserve` | Whether sBTC is backed by the bitcoin at its signers' address, scored 0 to 100 with a GREEN, YELLOW or RED verdict, or says it could not verify |
 | **Monitor** | `hodlmm-bin-guardian` | Whether an LP position has drifted out of its earning range |
 | **Decide** | `hodlmm-rebalance-arbiter` | Combines drift and peg health into one REBALANCE, BLOCKED, IN_RANGE or DEGRADED verdict |
 | **Plan** | `stacks-alpha-engine` | Deposits, withdrawals and moves across four protocols, through three tier mapping and a multi gate pipeline, as plans the wallet holder signs |

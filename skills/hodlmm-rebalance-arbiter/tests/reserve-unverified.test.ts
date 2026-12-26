@@ -13,7 +13,7 @@
  * The answers are the ones read live on 7 December 2026 (the reserve check's fixture).
  */
 import { describe, expect, test } from "bun:test";
-import { keptUp, quiet, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
+import { flooded, keptUp, quiet, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
 
 const arbiter = await import("../hodlmm-rebalance-arbiter.ts");
 const REC = await Bun.file(new URL("../../sbtc-proof-of-reserve/tests/fixtures/reserve-2026-12-07.json", import.meta.url).pathname).json();
@@ -246,13 +246,23 @@ describe("a withdrawal settling never blocks a rebalance as a shortfall; a gap t
     expect(reserve.color).toBe("RED");
     expect(r.decision).toBe("BLOCKED");
     expect(r.reason).toMatch(/verified below its backing/);
+    expect(r.reason).toContain("Moving capital while sBTC is short of bitcoin risks value loss.");
+  });
+
+  test("more payments in the window than are read: YELLOW, said as payouts not all counted, never as covered or just under full backing, and the rebalance waits", async () => {
+    for (const share of [0.9, 0.997]) {
+      const { reserve, r } = await verdictWith({ ...io(holding(share)), addressTxs: async (_a: string, after: string | null) => flooded(979_170)(after) });
+      expect([reserve.color, r.decision]).toEqual(["YELLOW", "BLOCKED"]);
+      expect(reserve.recommendation).toStartWith("sBTC reserve below full backing, recent payouts not all counted: the signers' address");
+      expect(r.reason).toMatch(/waits until the sBTC reserve reads GREEN/);
+    }
   });
 
   test("an address that held the reserve and lost it is RED, never 'could not verify': the rebalance is blocked, saying what the check can and cannot tell", async () => {
     const { reserve, r } = await verdictWith(gone(978_900));
     expect([reserve.color, reserve.reserve_left_address, reserve.btc_reserve]).toEqual(["RED", true, 0]);
     expect(r.decision).toBe("BLOCKED");
-    expect(r.reason).toContain("the sBTC reserve is missing from the signers' address, so it is gone or kept at a kind of address this check does not know (ratio: 0.0000)");
+    expect(r.reason).toContain("the sBTC reserve is missing from the signers' address, so it is gone or kept at a kind of address this check does not know (ratio: 0.0000). Moving capital before it is known which risks value loss.");
     expect(r.blockers).toEqual(["sbtc_reserve: RED, reserve ratio 0.0000, missing from the signers' address"]);
     expect(reserve.recommendation).toStartWith("sBTC reserve missing from its address: over half of the bitcoin behind sBTC is missing: the signers' address");
     // Two blocks after the payout it is not yet told apart from the signers moving house.

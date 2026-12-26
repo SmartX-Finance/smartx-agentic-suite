@@ -15,7 +15,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import * as engineModule from "../stacks-alpha-engine.ts";
-import { keptUp, quiet, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
+import { flooded, keptUp, quiet, signersSince } from "../../sbtc-proof-of-reserve/tests/hiro-answers.ts";
 
 const engine = engineModule as unknown as Record<string, Function> & Record<string, unknown>;
 const REC = await Bun.file(new URL("../../sbtc-proof-of-reserve/tests/fixtures/reserve-2026-12-07.json", import.meta.url).pathname).json();
@@ -169,13 +169,14 @@ describe("the engine's reserve check on the answers read on 7 December", () => {
 });
 
 describe("the class: what each reserve reading does to each write", () => {
-  const readings: [string, ReturnType<typeof io>["io"], "GREEN" | "YELLOW" | "RED" | "DATA_UNAVAILABLE"][] = [
+  // MISSING is the RED of a reserve that left its address: refused like any RED, and pointing at no withdrawal.
+  const readings: [string, ReturnType<typeof io>["io"], "GREEN" | "YELLOW" | "RED" | "MISSING" | "DATA_UNAVAILABLE"][] = [
     ["fully backed", io().io, "GREEN"],
     ["backed 99.7%", io(holding(0.997)).io, "YELLOW"],
     ["two 51 BTC withdrawals settling, as on 4 December", settling().io, "YELLOW"],
     ["backed 90%", io(holding(0.9)).io, "RED"],
     ["everything paid out two blocks ago", gone(978_796).io, "YELLOW"],
-    ["everything paid out 106 blocks ago", gone(978_900).io, "RED"],
+    ["everything paid out 106 blocks ago", gone(978_900).io, "MISSING"],
     ["the signers' address empty", io(holding(0)).io, "DATA_UNAVAILABLE"],
     ["the signers' address holding 30%, as while a sweep is on its way", io(holding(0.3)).io, "DATA_UNAVAILABLE"],
     ["mempool.space down", io(() => ({ failed: "HTTP 503" })).io, "DATA_UNAVAILABLE"],
@@ -190,11 +191,11 @@ describe("the class: what each reserve reading does to each write", () => {
     }, "DATA_UNAVAILABLE"],
   ];
 
-  test("only GREEN lets a write that adds sBTC exposure through; withdraw and repay always go through; only RED points at an emergency withdrawal", async () => {
+  test("only GREEN lets a write that adds sBTC exposure through; withdraw and repay always go through; only a reserve verified short points at an emergency withdrawal", async () => {
     const wrong: string[] = [];
     for (const [name, reads, want] of readings) {
       const r = await engine.checkReserve(reads);
-      if (r.signal !== want) wrong.push(`${name}: ${r.signal}, want ${want}`);
+      if (r.signal !== (want === "MISSING" ? "RED" : want)) wrong.push(`${name}: ${r.signal}, want ${want}`);
       if (/treat as red/i.test(r.recommendation)) wrong.push(`${name}: "${r.recommendation}"`);
       if (want === "DATA_UNAVAILABLE") {
         if (r.reserve_ratio !== null || r.score !== null || r.btc_reserve !== null) wrong.push(`${name}: ratio ${r.reserve_ratio}, score ${r.score}, BTC ${r.btc_reserve}`);
@@ -243,7 +244,25 @@ describe("the class: what each reserve reading does to each write", () => {
     const r = await engine.checkReserve(gone(978_900).io);
     expect([r.signal, r.btc_reserve, r.reserve_left_address]).toEqual(["RED", 0, true]);
     expect(r.recommendation).toMatch(/^sBTC reserve missing from its address: over half of the bitcoin behind sBTC is missing: /);
-    expect(r.recommendation).toMatch(/Emergency withdrawal recommended\.$/);
+    // The signers may only have moved it, so nobody is told to withdraw on it, and the ways out stay open.
+    expect(r.recommendation).toEndWith("This check cannot tell which, so on its own it is not a reason to withdraw: look for word from sBTC on where its reserve is.");
+    expect(engine.reserveRefusal(r, "deploy")).toEqual({
+      refusal_reasons: [`PoR signal: RED, ${r.recommendation}`],
+      action: { description: "Write refused: it would add sBTC exposure. Withdraw and repay still go through." },
+    });
+    expect(JSON.stringify([r, engine.reserveRefusal(r, "deploy")])).not.toMatch(/withdrawal recommended|Run 'emergency'/);
+    expect(engine.reserveRefusal(r, "withdraw")).toBeNull();
+    expect(engine.reserveRefusal(r, "repay")).toBeNull();
+  });
+
+  test("more payments in the window than are read: YELLOW, said as payouts not all counted, never as covered or just under full backing", async () => {
+    const page = flooded(979_170);
+    for (const share of [0.9, 0.997]) {
+      const r = await engine.checkReserve(io(holding(share), { txs: (_a: string, after: string | null) => page(after) }).io);
+      expect(r.signal).toBe("YELLOW");
+      expect(r.recommendation).toStartWith("sBTC reserve below full backing, recent payouts not all counted: the signers' address");
+      expect(engine.reserveRefusal(r, "deploy")?.refusal_reasons[0]).toStartWith("PoR signal: YELLOW, ");
+    }
   });
 });
 

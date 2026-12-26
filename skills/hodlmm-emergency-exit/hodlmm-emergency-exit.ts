@@ -338,34 +338,34 @@ function makeDecision(
 ): { decision: ExitDecision; reason: string } {
   const signal = audit.hodlmm_signal;
 
-  // Only a reserve verified below its backing, or missing from the address it was kept at, is a reason to exit by itself.
-  if (signal === "RED") {
-    const left = audit.breakdown?.reserve_left_address === true;
-    const found = left ? "is missing from the signers' address" : "was verified below its backing";
-    return {
-      decision: "EXIT",
-      reason: `Reserve signal RED: the sBTC reserve ${found} (reserve_ratio: ${audit.reserve_ratio ?? "null"}, score: ${audit.score ?? "null"})`
-        + (left ? ". It is gone, or kept at a kind of address the check does not know" : ""),
-    };
+  // Only a reserve verified below its backing is a reason to exit by itself. One missing from its address may only have
+  // moved where the check does not look, as in October 2026, when this skill told holders of fully backed sBTC to exit.
+  const missing = signal === "RED" && audit.breakdown?.reserve_left_address === true;
+  const red = `(reserve_ratio: ${audit.reserve_ratio ?? "null"}, score: ${audit.score ?? "null"})`;
+  if (signal === "RED" && !missing) {
+    return { decision: "EXIT", reason: `Reserve signal RED: the sBTC reserve was verified below its backing ${red}` };
   }
 
-  // A reserve that could not be verified, or one just under full backing (a withdrawal still settling reads so), is no
-  // reason to exit. It is said beside whatever the position decides and turns a calm HOLD into a warning not to add
-  // liquidity; it never turns anything into an exit, and never holds back an exit the position calls for.
+  // A reserve that could not be verified, one that reads YELLOW (a withdrawal still settling does), or one missing from
+  // its address, is no reason to exit. It is said beside whatever the position decides and turns a calm HOLD into a
+  // warning not to add liquidity; it never turns anything into an exit, and never holds back one the position calls for.
   // The check's own reason goes in the bracket. Without one, that is what is said: its recommendation is a whole
   // answer of its own, and in the bracket it told the person the same thing twice.
   const why = audit.error?.trim();
-  const caution = signal === "DATA_UNAVAILABLE"
+  const caution = missing
+    ? `Reserve signal RED: the sBTC reserve is missing from the signers' address ${red}. It is gone, or kept at a kind of address the check does not know. The check cannot tell which, so this alone is not an exit. Do not add liquidity, and look for word from sBTC on where its reserve is before you decide to withdraw.`
+    : signal === "DATA_UNAVAILABLE"
     ? `The sBTC reserve could not be verified${why ? ` (${why})` : ", and the check gave no reason"}. This is not a finding that sBTC is unbacked, and not a reason to exit. Do not add liquidity until it reads.`
     : signal === "YELLOW"
     ? `Reserve signal YELLOW (reserve_ratio: ${audit.reserve_ratio}, score: ${audit.score}): ${audit.recommendation} YELLOW alone is not an exit. Do not add liquidity while it reads YELLOW.`
     : null;
 
+  // A warning is headed by what it is about: a missing reserve comes before the position, any other caution after it.
+  const beside = (said: string) => !caution ? said : missing ? `${caution} ${said}` : `${said} ${caution}`;
+
   // No position: nothing to exit
   if (!position.has_position) {
-    return caution
-      ? { decision: "WARN", reason: `No HODLMM position found. ${caution}` }
-      : { decision: "HOLD", reason: "No HODLMM position found." };
+    return { decision: caution ? "WARN" : "HOLD", reason: beside("No HODLMM position found.") };
   }
 
   // Out of range for too long → EXIT, on range grounds alone
@@ -377,23 +377,22 @@ function makeDecision(
       ? new Date(state.out_of_range_since).getTime()
       : Date.now();
     const oorHours = (Date.now() - oorSince) / 3_600_000;
-    const also = caution ? ` ${caution}` : "";
 
     if (oorHours >= OUT_OF_RANGE_GRACE_H) {
       return {
         decision: "EXIT",
-        reason: `${where} for ${oorHours.toFixed(1)}h (>${OUT_OF_RANGE_GRACE_H}h grace). Active bin: ${position.active_bin}, your bins: [${position.user_bins.join(", ")}].${also}`,
+        reason: `${where} for ${oorHours.toFixed(1)}h (>${OUT_OF_RANGE_GRACE_H}h grace). Active bin: ${position.active_bin}, your bins: [${position.user_bins.join(", ")}].${caution ? ` ${caution}` : ""}`,
       };
     }
 
     return {
       decision: "WARN",
-      reason: `${where} for ${oorHours.toFixed(1)}h (grace: ${OUT_OF_RANGE_GRACE_H}h). Monitoring.${also}`,
+      reason: beside(`${where} for ${oorHours.toFixed(1)}h (grace: ${OUT_OF_RANGE_GRACE_H}h). Monitoring.`),
     };
   }
 
-  // In range, the reserve not verified or YELLOW → WARN
-  if (caution) return { decision: "WARN", reason: `Bins in range. ${caution}` };
+  // In range, the reserve not verified, YELLOW or missing from its address → WARN
+  if (caution) return { decision: "WARN", reason: beside("Bins in range.") };
 
   // GREEN + in range → HOLD
   return { decision: "HOLD", reason: "Reserve GREEN, bins in range. Position safe." };

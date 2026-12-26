@@ -578,17 +578,49 @@ describe("a withdrawal settling: sBTC pays the bitcoin out before it burns the s
       ["a null transaction", { txs: page(null) }],
       ["a page out of order", { txs: page(tx(DEC4.height, DEC4.payout), tx(DEC4.tip, 0)) }],
       ["pages out of order", { txs: (_a, after) => ({ body: after === null ? outOfOrder : after === outOfOrder[24].txid ? [tx(DEC4.tip, DEC4.payout)] : [] }) }],
-      ["more history in the window than eight pages hold", { txs: (_a, after) => ({ body: Array.from({ length: 25 }, (_, i) => ({ ...tx(DEC4.tip, 0), txid: `${after ?? ""}${i}`.padStart(64, "0").slice(-64) })) }) }],
     ];
     const wrong: string[] = [];
     for (const [name, over] of cases) {
       const reading = await por.readReserve(recorded({ supply: supplyOf(DEC4.supply), address: (a) => addressBody(DEC4.balance, a), tip: { body: DEC4.tip }, ...over }).io);
       const audit = por.auditFrom(reading, peg, null, null);
       if (reading.verified) { wrong.push(`${name}: verified ${reading.signal}`); continue; }
-      if (!/^mempool\.space|^Hiro\b|more transactions to read than 8 pages/.test(reading.why)) wrong.push(`${name}: the reason "${reading.why}"`);
+      if (!/^mempool\.space|^Hiro\b/.test(reading.why)) wrong.push(`${name}: the reason "${reading.why}"`);
       if (audit.hodlmm_signal !== "DATA_UNAVAILABLE" || /exit hodlmm|\bRED\b/i.test(audit.recommendation)) wrong.push(`${name}: ${audit.hodlmm_signal} "${audit.recommendation}"`);
     }
     expect(wrong).toEqual([]);
+  });
+
+  test("the class: more transactions in the window than eight pages hold, whatever the gap: YELLOW, saying the payouts may not all be counted, never RED and never 'could not verify'", async () => {
+    // Anyone can send the address 200 small payments in four hours. They hold a gap at YELLOW; they never hide it.
+    const wrong: string[] = [];
+    const S = 248_000_000_000;
+    for (const held of [0, 0.2, 0.4999, 0.5, 0.9, 0.9949, 0.996, 0.9989]) for (const paidEach of [0, 100_000, S / 100]) for (const stall of [0, 10]) {
+      const now = Math.round(S * held);
+      const { asked, io } = recorded({
+        supply: supplyOf(S), address: (a) => addressBody(now, a, S), tip: { body: DEC4.tip },
+        blocks: stall ? stacksBlocks([DEC4.tip, ...Array.from({ length: 29 }, (_, i) => DEC4.tip - 1 - stall - i)]) : undefined,
+        txs: (_a, after) => ({ body: Array.from({ length: 25 }, (_, i) => ({ ...tx(DEC4.tip, paidEach), txid: `${after ?? ""}${i}`.padStart(64, "0").slice(-64) })) }),
+      });
+      const reading = await por.readReserve(io);
+      const audit = por.auditFrom(reading, peg, null, null);
+      const tag = `${held * 100}% held, ${paidEach} paid out in each, ${stall} blocks stalled`;
+      if (!reading.verified || reading.signal !== "YELLOW" || reading.cut !== 200) { wrong.push(`${tag}: ${JSON.stringify(reading)}`); continue; }
+      if (reading.paid_out_btc !== paidEach * 200 / 1e8) wrong.push(`${tag}: paid out ${reading.paid_out_btc}`);
+      if (audit.breakdown?.reserve_left_address !== held < 0.5) wrong.push(`${tag}: left ${audit.breakdown?.reserve_left_address}`);
+      const span = stall ? "in the last 34 Bitcoin blocks (no Stacks block was reported for 10 of them, and no withdrawal can finish without one)" : "in the last 24 Bitcoin blocks";
+      const says = `(${(held * 100).toFixed(2)}%). Its newest 200 transactions are all ${span}, and this check reads no more than those, so what it paid out may not all be counted (${por.reserveAmount(paidEach * 200 / 1e8)} BTC in the ones read). `
+        + `Until fewer reach it, this check cannot tell a loss from a withdrawal still settling${held < 0.5 ? " or the signers moving the reserve" : ""}. Anyone can add to them with small payments, so a gap that lasts may be a loss.`;
+      if (!audit.recommendation.includes(says)) wrong.push(`${tag}: "${audit.recommendation}"`);
+      if (/exit hodlmm|\bRED\b|could not verify|no longer count/i.test(audit.recommendation) || !audit.recommendation.includes("Do not add HODLMM liquidity while it reads YELLOW.")) wrong.push(`${tag}: "${audit.recommendation}"`);
+      if (asked.filter((a) => a.startsWith("history")).length !== 8) wrong.push(`${tag}: ${asked.length} reads`);
+    }
+    expect(wrong).toEqual([]);
+    // One fewer page of them, and the history is whole: what it holds decides again.
+    const whole = await por.readReserve(recorded({
+      supply: supplyOf(S), address: (a) => addressBody(S * 0.9, a), tip: { body: DEC4.tip },
+      txs: (_a, after) => ({ body: after === "7".repeat(64) ? [tx(1, 0)] : Array.from({ length: 25 }, (_, i) => ({ ...tx(DEC4.tip, 0), txid: (i === 24 ? String(after ? +after[0] + 1 : 1) : "a").repeat(64) })) }),
+    }).io);
+    expect(whole.verified && [whole.signal, whole.cut]).toEqual(["RED", null]);
   });
 
   test("a tip or history read that throws is a read that failed: 'could not verify', with the error, never a crash", async () => {
@@ -674,7 +706,7 @@ describe("an address holding under half: a loss when the reserve had reached it,
     expect(audit.recommendation).not.toMatch(/exit hodlmm/i);
   });
 
-  test("still gone once the payout is older than the window: RED, saying the reserve had reached the address, and advice to exit", async () => {
+  test("still gone once the payout is older than the window: RED, saying the reserve had reached the address, and no advice to exit, since it may only have moved", async () => {
     const reading = await por.readReserve(at(0, 979_000 + N, { txs: history(tx(979_000, S, LIVE, 0)) }).io);
     const audit = por.auditFrom(reading, peg, null, null);
     expect(audit.hodlmm_signal).toBe("RED");
@@ -684,10 +716,22 @@ describe("an address holding under half: a loss when the reserve had reached it,
     expect(audit.recommendation).toContain("sBTC in circulation (0.00%), with no payout in the last 24 Bitcoin blocks to explain it. The reserve had reached that address under these signers, in charge since Bitcoin block 978000, so it is not one still being filled");
     // The one thing it cannot rule out, said: the signers moved it to a kind of address this check does not know.
     expect(audit.recommendation).toContain("Either the bitcoin is gone, or the signers now keep it at a kind of address this check does not know");
-    expect(audit.recommendation).toContain("Exit HODLMM bins");
-    // Any other gap is not this: the field says so.
+    // So it does not send anybody out on it, as this check did in October 2026 when they moved it that way.
+    expect(audit.recommendation).toEndWith("Do not add HODLMM liquidity. This check cannot tell which, so on its own it is not a reason to exit: look for word from sBTC on where its reserve is.");
+    expect(audit.recommendation).not.toMatch(/exit hodlmm|pause operations/i);
+    // Any other gap is not this: the field says so, and it is bitcoin found short, so the advice is to exit.
     const short = por.auditFrom(await por.readReserve(at(Math.round(S * 0.9), 979_000).io), peg, null, null);
     expect([short.hodlmm_signal, short.breakdown?.reserve_left_address]).toEqual(["RED", false]);
+    expect(short.recommendation).toEndWith("Exit HODLMM bins and pause operations.");
+  });
+
+  test("under half, with payouts that cover all but a little: YELLOW, said as settling or moving, never as over half missing", async () => {
+    // 99.7% covered: too little for the whole gap, enough that it is not RED.
+    const reading = await por.readReserve(at(0, 979_003, { txs: history(tx(979_000, Math.round(S * 0.997), LIVE, 0)) }).io);
+    expect(reading.verified && [reading.signal, reading.settling, reading.since_block]).toEqual(["YELLOW", false, TOOK_OVER]);
+    const audit = por.auditFrom(reading, peg, null, null);
+    expect(audit.recommendation).toContain("a very large withdrawal still settling, or the signers moving the reserve to a new address, looks like. It cannot yet be told apart from a loss.");
+    expect(audit.recommendation).not.toMatch(/is missing|the bitcoin is gone/);
   });
 
   test("the class: how much left, how long ago, and how many small payments came after: the alarm never lapses, and RED only once the window's payouts no longer cover it", async () => {
@@ -706,17 +750,15 @@ describe("an address holding under half: a loss when the reserve had reached it,
       const reads = at(now, tip, { txs: (_a, after) => ({ body: page(after === null ? 0 : parseInt(after, 16) + 1) }), received: S + now });
       const reading = await por.readReserve(reads.io);
       const tag = `${left * 100}% left, payout ${age} blocks ago, ${dust} deposits since`;
-      // Only so many payments inside the window itself that they do not fit in eight pages stop the reading.
-      if (dust === 5000 && (age < N ? dust : Math.floor((dust * N) / age)) >= 200) {
-        if (reading.verified || !reading.why.endsWith("has more transactions to read than 8 pages of its history hold")) wrong.push(`${tag}: ${JSON.stringify(reading)}`);
-        continue;
-      }
+      // So many payments inside the window that they do not fit in eight pages hold it at YELLOW, and no better.
+      const flooded = dust === 5000 && (age < N ? dust : Math.floor((dust * N) / age)) >= 200;
       if (!reading.verified) { wrong.push(`${tag}: not verified, ${reading.why}`); continue; }
       const audit = por.auditFrom(reading, peg, null, null);
-      const want = age < N ? "YELLOW" : "RED";
+      const want = age < N || flooded ? "YELLOW" : "RED";
+      if ((reading.cut !== null) !== flooded) wrong.push(`${tag}: cut ${reading.cut}`);
       if (reading.signal !== want) wrong.push(`${tag}: ${reading.signal}, want ${want}`);
       if (reading.since_block !== TOOK_OVER) wrong.push(`${tag}: since ${reading.since_block}`);
-      if (/exit hodlmm/i.test(audit.recommendation) !== (want === "RED")) wrong.push(`${tag}: "${audit.recommendation}"`);
+      if (/exit hodlmm/i.test(audit.recommendation) || /not a reason to exit/.test(audit.recommendation) !== (want === "RED")) wrong.push(`${tag}: "${audit.recommendation}"`);
     }
     expect(wrong).toEqual([]);
   });
@@ -775,6 +817,9 @@ describe("an address holding under half: a loss when the reserve had reached it,
     // Put in place again, unchanged: they have been there since the first of the two.
     const same = await read(signerChange({ keys: [...KEYS].reverse(), threshold: 8 }, 979_040), signerChange(MINE, TOOK_OVER), signerChange(OTHER, 960_000));
     expect(same.verified && [same.signal, same.since_block]).toEqual(["RED", TOOK_OVER]);
+    // With no other set ever in place, too: the oldest change is when they took over.
+    const only = await read(signerChange(MINE, 979_040), signerChange(MINE, 978_500), signerChange(MINE, TOOK_OVER));
+    expect(only.verified && [only.signal, only.since_block]).toEqual(["RED", TOOK_OVER]);
     // The same keys with another number that must sign is another address, so another set.
     expect((await read(signerChange(MINE, 979_040), signerChange({ keys: KEYS, threshold: 7 }, 978_500), signerChange(MINE, TOOK_OVER))).verified).toBe(false);
     const other = await read(signerChange(MINE, 979_040), signerChange({ keys: KEYS, threshold: 7 }, 978_500));
@@ -835,7 +880,6 @@ describe("an address holding under half: a loss when the reserve had reached it,
         address: (a) => ({ body: { address: a, chain_stats: { funded_txo_sum: S, spent_txo_sum: S } } }), txs: () => ({ body: [] }),
       }],
       ["a history that ends short of the count", { txs: (_a, after) => ({ body: after === null ? [tx(979_099, 0, "bc1q-a-depositor", 5)] : [] }) }],
-      ["more small payments in the window than eight pages hold", { txs: (_a, after) => ({ body: Array.from({ length: 25 }, (_, i) => ({ ...tx(979_099, 0, "bc1q-a-depositor", 0), txid: `${after ?? ""}${i}`.padStart(64, "0").slice(-64) })) }) }],
     ];
     const wrong: string[] = [];
     for (const [name, over] of cases) {
@@ -856,12 +900,15 @@ describe("an address holding under half: a loss when the reserve had reached it,
 
   test("the reading itself holds the rule: under half without the block its signers took over at is not one, and that block is named on no other reading", () => {
     const window = { from: 979_077, blocks: 24, stalled: 0 };
-    const none = por.reserveReading(LIVE, 0, 2480, { window, paid: S }, null);
+    const none = por.reserveReading(LIVE, 0, 2480, { window, paid: S, cut: null }, null);
     expect(!none.verified && none.why).toMatch(FILLING);
-    const known = por.reserveReading(LIVE, 0, 2480, { window, paid: 0 }, TOOK_OVER);
+    const known = por.reserveReading(LIVE, 0, 2480, { window, paid: 0, cut: null }, TOOK_OVER);
     expect(known.verified && [known.signal, known.since_block]).toEqual(["RED", TOOK_OVER]);
-    const short = por.reserveReading(LIVE, S * 0.9, 2480, { window, paid: 0 }, TOOK_OVER);
+    const short = por.reserveReading(LIVE, S * 0.9, 2480, { window, paid: 0, cut: null }, TOOK_OVER);
     expect(short.verified && [short.signal, short.since_block]).toEqual(["RED", null]);
+    // Payouts that could not all be counted are no proof either way: still not a reading without that block.
+    const flooded = por.reserveReading(LIVE, 0, 2480, { window, paid: 0, cut: 200 }, null);
+    expect(!flooded.verified && flooded.why).toMatch(FILLING);
   });
 
   test("a new address whose whole history is inside the window is read to its end, and a miner's reward paid to it is only a deposit", async () => {

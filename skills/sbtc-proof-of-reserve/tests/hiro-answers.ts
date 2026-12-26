@@ -1,7 +1,7 @@
 /**
  * The answers the reserve check asks for only below full backing, built for tests: the Bitcoin blocks Stacks made blocks
- * in and the changes of sBTC's signers, as Hiro gives them, and a history with no payout in the window, as mempool.space
- * gives it. The other skills that carry the reserve block use this too.
+ * in and the changes of sBTC's signers, as Hiro gives them, and a history with no payout in the window, or with more
+ * payments in it than are read, as mempool.space gives it. The other skills that carry the reserve block use this too.
  */
 import { parseSignerSet, RESERVE_CHANGES_PAGE, RESERVE_SIGNERS, type ReserveAnswer, type SignerSet } from "../sbtc-proof-of-reserve.ts";
 
@@ -47,3 +47,10 @@ export const longAgo = {
 };
 /** The history of an address that paid nothing out lately. */
 export const quiet: ReserveAnswer = { body: [longAgo] };
+
+/** The history of an address sent small payments in block `tip` without end: every page is full of them. */
+export const flooded = (tip: number) => (after: string | null): ReserveAnswer => ({
+  body: Array.from({ length: 25 }, (_, i) => ({
+    ...longAgo, txid: `${after ?? ""}${i}`.padStart(64, "0").slice(-64), status: { confirmed: true, block_height: tip },
+  })),
+});

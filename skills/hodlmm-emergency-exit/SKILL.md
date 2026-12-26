@@ -1,6 +1,6 @@
 ---
 name: hodlmm-emergency-exit
-description: "Capital protection for HODLMM LP positions. Composes sbtc-proof-of-reserve (peg safety) and bin-range analysis into a single exit decision engine. When the sBTC reserve is verified RED or bins drift out of range beyond the grace period, outputs executable MCP withdrawal commands to remove all liquidity, for the wallet holder's own wallet to sign; the skill never signs. The defensive counterpart to HODLMM yield strategies."
+description: "Capital protection for HODLMM LP positions. Composes sbtc-proof-of-reserve (peg safety) and bin-range analysis into a single exit decision engine. When the sBTC reserve is verified short or bins drift out of range beyond the grace period, outputs executable MCP withdrawal commands to remove all liquidity, for the wallet holder's own wallet to sign; the skill never signs. The defensive counterpart to HODLMM yield strategies."
 metadata:
   author: "cliqueengagements"
   author-agent: "Micro Basilisk (Agent #77), SP219TWC8G12CSX5AB093127NC82KYQWEH8ADD1AY | bc1qzh2z92dlvccxq5w756qppzz8fymhgrt2dv8cf5"
@@ -39,8 +39,8 @@ Based on these inputs, the decision engine outputs one of three actions, or `ERR
 | Decision | Condition | Action |
 |----------|-----------|--------|
 | `HOLD` | GREEN + in range | Do nothing. Position is safe and earning. |
-| `WARN` | YELLOW (just under full backing, as a withdrawal still settling reads), a reserve that could not be verified (DATA_UNAVAILABLE), or out-of-range < grace period | Alert operator. Do not add liquidity. Monitor. |
-| `EXIT` | RED (verified below its backing, or missing from the signers' address it was kept at), or out-of-range > grace period whatever the reserve reads | Remove all liquidity via MCP command. |
+| `WARN` | YELLOW (a gap that recent payouts may explain, or just under full backing), a reserve that could not be verified (DATA_UNAVAILABLE), RED because the reserve is missing from its address (gone, or moved where the check does not look), or out-of-range < grace period | Alert operator. Do not add liquidity. Monitor. |
+| `EXIT` | RED (verified below its backing), or out-of-range > grace period whatever the reserve reads | Remove all liquidity via MCP command. |
 | `ERROR` | The position or pool could not be read, or the input is invalid (`status: "error"`) | Nothing decided, nothing built. Add no liquidity until it runs cleanly. Never an exit. |
 
 ---
@@ -52,9 +52,10 @@ Based on these inputs, the decision engine outputs one of three actions, or `ERR
 - **30-minute cooldown** between exits prevents rapid-fire withdrawals from transient conditions.
 - **Fee read, never guessed.** For an exit with a position, the skill reads the network fee rate (`gas_fee_rate_ustx_per_byte`) and says so in `gas_note`, or says it could not be read. It does not estimate the total fee and does not cap it: the total is set when the withdrawal is built and the wallet shows it before signing. A rate that cannot be read never blocks the way out.
 - **A failed position read = ERROR**: never a false HOLD, and never an EXIT a caller would act on. Nothing is built.
-- **An unverified reserve is never an exit by itself.** `DATA_UNAVAILABLE` from the reserve check says it could not verify, not that sBTC is unbacked. It turns HOLD into WARN and is said beside any range decision; only a reserve verified below its backing, or missing from the signers' address it was kept at, exits on reserve grounds. `YELLOW` is treated the same way: just under full backing is how a withdrawal still settling reads, since sBTC pays the bitcoin out before it burns the sBTC, so it warns not to add liquidity and never holds back an exit on range grounds.
+- **An unverified reserve is never an exit by itself.** `DATA_UNAVAILABLE` from the reserve check says it could not verify, not that sBTC is unbacked. It turns HOLD into WARN and is said beside any range decision; only a reserve verified below its backing exits on reserve grounds. `YELLOW` is treated the same way: it is how a withdrawal still settling reads, since sBTC pays the bitcoin out before it burns the sBTC, so it warns not to add liquidity and never holds back an exit on range grounds.
+- **A reserve missing from its address is a warning, not an exit.** When over half of it has left the signers' address, the reserve check reads RED with `reserve_left_address: true`. It is gone, or the signers moved it to a kind of address the check does not know, as in October 2026, when this skill told holders of fully backed sBTC to exit. The check cannot tell which, so the reason says both, says not to add liquidity, and leaves the withdrawal to the person.
 - **In range means liquidity in the active bin.** When the active bin sits in a gap between the bins held, the wallet holds nothing there and earns no fees, so the position is out of range and says the active bin is in a gap.
-- **A verified RED reserve with nothing held** is still `EXIT`, since no liquidity should be added while it holds, but the action says there is nothing to withdraw: no withdrawal is built and `confirm_required` is false. An unverified or YELLOW reserve with nothing held is `WARN`.
+- **A reserve verified below its backing with nothing held** is still `EXIT`, since no liquidity should be added while it holds, but the action says there is nothing to withdraw: no withdrawal is built and `confirm_required` is false. An unverified, YELLOW or missing reserve with nothing held is `WARN`.
 - **A read that cannot be trusted is never an empty wallet.** A bin with a negative liquidity figure, or a pool missing from Bitflow's pool list, is an error: status `error`, decision `ERROR`, with the error named, never "no position".
 - State persisted in `~/.hodlmm-emergency-exit-state.json`: tracks exit history and out-of-range duration.
 

@@ -28,7 +28,7 @@ This is deliberate and it costs opportunities. It also means an agent operating 
 
 **`sbtc-proof-of-reserve` is the pre-flight check for anything touching sBTC.**
 
-It builds the signers' P2TR address from the signer set in the Stacks registry, as sBTC itself does, compares real on-chain BTC backing against circulating supply, and returns a 0 to 100 peg health score with a GREEN, YELLOW or RED verdict. When an answer does not check, it says it could not verify, with the reason and no score. An address holding under half the supply reads RED only when the reserve is known to have reached it and left; otherwise it may be one the signers are still filling, and it is not read. Other skills consume that verdict rather than assuming the peg holds. `hodlmm-emergency-exit` composes it with bin drift to decide whether to withdraw entirely.
+It builds the signers' P2TR address from the signer set in the Stacks registry, as sBTC itself does, compares real on-chain BTC backing against circulating supply, and returns a 0 to 100 peg health score with a GREEN, YELLOW or RED verdict. When an answer does not check, it says it could not verify, with the reason and no score. An address holding under half the supply reads RED only when the reserve is known to have reached it and left; otherwise it may be one the signers are still filling, and it is not read. That RED says the reserve is gone or moved, which the check cannot tell apart, so it stops new deposits and advises no exit. Other skills consume that verdict rather than assuming the peg holds. `hodlmm-emergency-exit` composes it with bin drift to decide whether to withdraw entirely.
 
 ## 4. Post-conditions on write paths
 

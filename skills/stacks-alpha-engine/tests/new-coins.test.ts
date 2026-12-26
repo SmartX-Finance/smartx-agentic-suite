@@ -60,7 +60,8 @@ describe("a wallet holding the three coins", () => {
       // Whatever the two live sources said this run, the scan says the same thing in every field.
       if (j.scout.available[`price_${k}`]) {
         expect(j.scout.prices[k], k).toBeGreaterThan(0);
-        expect(b[k].usd, k).toBeGreaterThan(0);
+        // To the cent, so a few cents' worth can read 0: 123 LEO did on 26 December 2026, at $0.000038 each.
+        expect(b[k].usd, k).toBe(Math.round(b[k].amount * j.scout.prices[k] * 100) / 100);
       } else {
         expect(j.scout.prices[k], k).toBeNull();
         expect(b[k].usd, k).toBeNull();
